@@ -22,6 +22,7 @@ type BrowseParams struct {
 	URL       string `json:"url"`
 	Format    string `json:"format,omitempty"`
 	MaxLength int    `json:"max_length,omitempty"`
+	JS        bool   `json:"js,omitempty"`
 }
 
 // RegisterBrowseTool registers the browse tool with its handler on the server.
@@ -46,11 +47,12 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	p, err := session.GetOrNavigate(ctx, params.URL)
+	key := pageKey{url: params.URL, js: params.JS}
+	p, err := session.GetOrNavigate(ctx, key)
 	if err != nil {
 		// On timeout, try returning partial result from cache
 		if errors.Is(err, context.DeadlineExceeded) {
-			if cached := session.GetCached(params.URL); cached != nil && cached.Document() != nil {
+			if cached := session.GetCached(key); cached != nil && cached.Document() != nil {
 				return &ToolCallResult{
 					Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("[partial result - timeout]\n%s",
 						dom.CleanTextContent(cached.Document().DocumentElement()))}},

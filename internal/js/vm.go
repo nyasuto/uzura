@@ -23,6 +23,7 @@ type VM struct {
 	writer          io.Writer
 	loop            *eventLoop
 	consoleCallback ConsoleCallback
+	noEventAttrs    bool // see WithoutEventAttributes
 
 	ctx        context.Context // limit of the active guard, if any
 	binder     *docBinder      // set by BindDocument
@@ -44,6 +45,15 @@ func WithWriter(w io.Writer) Option {
 func WithConsoleCallback(cb ConsoleCallback) Option {
 	return func(vm *VM) {
 		vm.consoleCallback = cb
+	}
+}
+
+// WithoutEventAttributes makes the VM ignore event handlers written in the
+// document, such as onclick="...". Listeners and handlers that a script adds
+// still run, so without page scripts only code of the caller is executed.
+func WithoutEventAttributes() Option {
+	return func(vm *VM) {
+		vm.noEventAttrs = true
 	}
 }
 

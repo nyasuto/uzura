@@ -17,6 +17,7 @@ func runServe() error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	host := fs.String("host", "127.0.0.1", "address to listen on; the server has no authentication")
 	port := fs.Int("port", 9222, "CDP server port")
+	runScripts := fs.Bool("js", false, "run the scripts contained in pages")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -26,7 +27,7 @@ func runServe() error {
 		cdp.WithAddr(addr),
 		cdp.WithBrowserVersion(fmt.Sprintf("Uzura/%s", Version)),
 	)
-	cdp.Setup(s)
+	cdp.Setup(s, cdp.SetupOptions{EnableScripts: *runScripts})
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()

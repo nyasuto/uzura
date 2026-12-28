@@ -33,7 +33,7 @@ func startFullServer(t *testing.T) (wsEndpoint, htmlURL string) {
 	t.Cleanup(htmlSrv.Close)
 
 	s := cdp.NewServer(cdp.WithAddr(":0"), cdp.WithBrowserVersion("Uzura/test"))
-	cdp.Setup(s)
+	cdp.Setup(s, cdp.SetupOptions{})
 
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatalf("start CDP server: %v", err)

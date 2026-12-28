@@ -101,6 +101,14 @@ func (r *ToolRegistry) Call(name string, arguments json.RawMessage) (*ToolCallRe
 	return handler(arguments)
 }
 
+// jsProperty is the input that every tool takes to choose between the static
+// page and the page with its scripts running.
+const jsProperty = `"js": {
+			"type": "boolean",
+			"default": false,
+			"description": "ページ内の script と onclick などを実行する。既定の false で内容が足りないときだけ true にする。true と false は別のページとして保持するので、続きの操作でも同じ値を渡す"
+		}`
+
 // BrowseTool returns the tool definition for the browse tool.
 func BrowseTool() Tool {
 	return Tool{
@@ -122,7 +130,8 @@ func BrowseTool() Tool {
 		"max_length": {
 			"type": "integer",
 			"description": "出力の最大バイト数（デフォルト: 102400≒100KB）。超過時は末尾を切り詰めて [truncated] を付与"
-		}
+		},
+		` + jsProperty + `
 	},
 	"required": ["url"]
 }`),

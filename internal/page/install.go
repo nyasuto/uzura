@@ -50,7 +50,7 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 	}
 }
 
-// install parses d, runs its scripts and publishes the result as the current
+// install parses d, runs its scripts if they are enabled and publishes the result as the current
 // document. Until then the page keeps showing the previous one, so the new VM
 // is never used from two goroutines.
 func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error) {
@@ -62,7 +62,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 
 	// Extract resource URLs while we still have exclusive access to the DOM
 	// tree (no concurrent JS mutations).
-	runScripts := !p.disableScripts && isHTML(d.mimeType)
+	runScripts := p.enableScripts && isHTML(d.mimeType)
 	resourceURLs := extractResourceURLs(doc, !runScripts)
 
 	// Setting up a VM is a noticeable part of loading a small page, so a page

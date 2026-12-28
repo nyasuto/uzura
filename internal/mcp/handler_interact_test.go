@@ -26,7 +26,7 @@ func TestInteract_Click(t *testing.T) {
 	s := NewServer()
 	RegisterInteractTool(s)
 
-	args := fmt.Sprintf(`{"url":%q,"selector":"#btn","action":"click"}`, ts.URL)
+	args := fmt.Sprintf(`{"url":%q,"selector":"#btn","action":"click","js":true}`, ts.URL)
 	_, result := callTool(s, "interact", args)
 
 	if result == nil {
@@ -58,7 +58,7 @@ func TestInteract_Fill(t *testing.T) {
 	s := NewServer()
 	RegisterInteractTool(s)
 
-	args := fmt.Sprintf(`{"url":%q,"selector":"#name","action":"fill","value":"hello world"}`, ts.URL)
+	args := fmt.Sprintf(`{"url":%q,"selector":"#name","action":"fill","value":"hello world","js":true}`, ts.URL)
 	_, result := callTool(s, "interact", args)
 
 	if result == nil {

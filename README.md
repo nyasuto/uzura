@@ -3,9 +3,13 @@
 [![CI](https://github.com/nyasuto/uzura/actions/workflows/ci.yml/badge.svg)](https://github.com/nyasuto/uzura/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/nyasuto/uzura/branch/main/graph/badge.svg)](https://codecov.io/gh/nyasuto/uzura)
 
-AI エージェント向けに最適化された、Go 製ミニマルヘッドレスブラウザ。
+**pure Go で組み込める、トークン効率の良い抽出エンジン。リンクとフォームで行動できる。**
 
-レンダリング（CSS、画像、レイアウト、GPU）をすべて排除し、DOM 構築と JavaScript 実行のみに集中します。MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Desktop からそのまま使えます。CDP 互換のため、Puppeteer / chromedp からの接続にも対応。
+AI エージェント向けのミニマルなヘッドレスブラウザです。レンダリング（CSS、画像、レイアウト、GPU）はせず、HTML から DOM を作り、必要な内容だけを短く取り出します。リンク移動、入力、送信、Cookie は、ページの script を動かさなくても使えます。script は、必要なときだけ指定して実行します。
+
+いまの入口は MCP、CLI、CDP です。Go のコードから直接使う公開 API は、まだありません（[#38](https://github.com/nyasuto/uzura/issues/38)）。
+
+MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Desktop からそのまま使えます。CDP 互換のため、Puppeteer / chromedp からの接続にも対応。
 
 ## 特徴
 
@@ -15,6 +19,7 @@ AI エージェント向けに最適化された、Go 製ミニマルヘッド�
 - **高速** — 100KB HTML を ~0.8ms でパース
 - **軽量** — レンダリングエンジンを持たないため、メモリ使用量が極めて少ない
 - **AI 最適化出力** — Markdown（LLM フィード用）とセマンティックツリー（構造化ページ理解）
+- **静的が既定** — ページの script は指定したときだけ実行。リンクとフォームは script なしで動作
 - **JavaScript 実行** — goja による ES6 対応の JS エンジン内蔵
 - **ネットワークインターセプト** — リクエスト/レスポンスの監視・書き換え
 - **マルチタブ** — 複数ページの並行操作、BrowserContext によるセッション分離
@@ -74,18 +79,26 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 | `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown), `max_length` |
 | `semantic_tree` | ページの構造化表現を取得 | `url`, `max_depth` |
 | `query` | CSS セレクターで要素を検索 | `url`, `selector`, `attribute`, `limit`, `offset` |
-| `evaluate` | ページ上で JavaScript を実行 | `url`, `script` |
+| `evaluate` | 渡した JavaScript をページ上で実行 | `url`, `script`, `format` (result/markdown) |
 | `interact` | 要素のクリック・フォーム入力・フォーム送信 | `url`, `selector`, `action` (click/fill/submit), `value` |
 
-`interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。
+どのツールも `js`（既定は `false`）を受け取ります。
 
-ページ内の script（インラインと `src`）は読み込み時に自動で実行します。クリックや送信、`location` の変更で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。
+`interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。`semantic_tree` と同じ `url` と `js` を渡してください。
 
+クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。入力値の検証（`required` など）には未対応です。
+
+ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
+
+#### ページの script
+
+既定では、ページの script も、`onclick` や `onsubmit` などの属性も実行しません。リンク移動、入力、送信、チェックボックス、Cookie はそのまま使えます。`evaluate` に渡した script は、`js` の指定に関係なく動きます。
+
+script が内容を作るページなど、既定で足りないときは `js: true` を渡します。
+
+- `js: true` のページと既定のページは、同じ URL でも別に保持します。続きの操作でも同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
-- ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
-- POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。
-- 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、入力値の検証（`required` など）、CSP。
-- CDP 経由では script の自動実行だけに対応し、クリックによる移動は起きません。
+- 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
 
 ### CLI
 
@@ -98,9 +111,11 @@ uzura parse --format markdown index.html
 uzura fetch https://example.com
 uzura fetch --format markdown https://example.com
 uzura fetch --format semantic --semantic-depth 5 https://example.com
+uzura fetch --js https://example.com   # ページの script を実行してから出力
 
 # CDP サーバー起動
 uzura serve --port 9222
+uzura serve --js                       # ページの script を実行する
 
 # WPT テスト
 uzura wpt path/to/test.html
@@ -120,6 +135,8 @@ await page.goto('https://example.com');
 const title = await page.title();
 console.log(title);
 ```
+
+ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。クリックによるページの移動には未対応です。
 
 CDP サーバーには認証がないため、既定では自分のマシン（`127.0.0.1`）からの接続だけを受け付けます。コンテナの外など、別のマシンから使うときは `uzura serve --host 0.0.0.0` で待ち受けを広げ、接続元はファイアウォールなどで制限してください。
 

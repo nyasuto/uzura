@@ -8,9 +8,15 @@ import (
 	"github.com/nyasuto/uzura/internal/page"
 )
 
+// SetupOptions configures the pages created by Setup.
+type SetupOptions struct {
+	// EnableScripts runs the code contained in pages. See page.Options.
+	EnableScripts bool
+}
+
 // Setup creates a fully wired Page and registers all CDP domains on the server.
 // It returns the Page so callers can use it for further operations.
-func Setup(s *Server) *page.Page {
+func Setup(s *Server, opts SetupOptions) *page.Page {
 	runtimeDomain := NewRuntimeDomain(nil)
 	networkDomain := NewNetworkDomain(nil)
 	fetchDomain := NewFetchDomain(nil)
@@ -21,6 +27,7 @@ func Setup(s *Server) *page.Page {
 		VMOptions:          []js.Option{js.WithConsoleCallback(runtimeDomain.ConsoleCallback())},
 		NetworkObserver:    networkDomain.Observer(),
 		RequestInterceptor: fetchDomain.Interceptor(),
+		EnableScripts:      opts.EnableScripts,
 	})
 
 	runtimeDomain.SetPage(p)
@@ -32,7 +39,7 @@ func Setup(s *Server) *page.Page {
 
 	// Target domain: manages page targets with session multiplexing.
 	targetDomain := NewTargetDomain(s, func() (*page.Page, error) {
-		newPage := page.New(&page.Options{Fetcher: fetcher})
+		newPage := page.New(&page.Options{Fetcher: fetcher, EnableScripts: opts.EnableScripts})
 		return newPage, nil
 	})
 
