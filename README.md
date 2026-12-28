@@ -123,9 +123,10 @@ browse    {"page_id": "p_k3x9a2qf", "url": "https://example.com/settings"}      
 | `redirected: <URL>` | 転送されて別の URL に着いた。`url` で続けるときは、元の URL を渡します |
 | `cached: loaded 3m5s ago` | 保持していた内容を返した（`browse` だけ） |
 | `blocked: ...` | ボット対策（Cloudflare、AWS WAF、DataDome、HUMAN）のページが返ってきた |
+| `not followed: ...` | ページの script が別のページへ移ろうとして失敗した。移る前のページを返します。失敗したのは移動だけなので、送信などの操作はやり直さないでください |
 | `needs js: ...` | ページの script が動かないと内容がほとんどない。`js: true` で読める見込みがあるか、Uzura では動かせない可能性があるかも示します |
 
-`interact` などでページを移動したときは、`navigated` の結果に `blocked` と `needs js` を足します。
+`interact` などでページを移動したときは、`navigated` の結果に `blocked`、`not followed`、`needs js` を足します。移動しなかったときも、`not followed` は付きます。
 
 一度開いたページは、同じ URL なら取り直しません。最新の内容が必要なときは、`browse` に `reload: true` を渡します。渡した `url` を取り直し、`page_id` だけならいまの URL を取り直します。Cookie は残り、入力途中の値は消えます。フォームの送信結果のページでは、送信をやり直さず、その URL を GET で開きます。
 
@@ -137,7 +138,8 @@ script が内容を作るページなど、既定で足りないときは `js: t
 
 - `js: true` のページと既定のページは、同じ URL でも別に保持します。`url` で続けるときは同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
-- インターネット上のページの script は、LAN や `localhost` 宛ての通信ができません（外部 script の読み込みと、script によるページ移動）。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するときは止めません。開いたページ自体が LAN や `localhost` にある場合も、手元の開発サーバーを見られるように止めません。
+- インターネット上のページは、LAN や `localhost` 宛ての通信ができません（外部 script の読み込み、script によるページ移動、favicon と CSS の先読み）。この機械のインターフェースに付いた公開アドレスにも届きません。ルーターやクラウドの NAT の外側にある公開アドレスと、近くの機器に付いた公開 IPv6 アドレスは対象外です。
+- 次の移動は止めません。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するとき（その script が呼んだページ側の関数の移動も、区別できないので含みます）。開いたページ自体が LAN、`localhost`、この機械にある場合も、手元の開発サーバーを見られるように止めません。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
 
 ### CLI
@@ -149,6 +151,7 @@ uzura parse --format markdown index.html
 
 # URL フェッチ
 uzura fetch https://example.com
+# --js で script による移動に失敗したときは、移る前のページを出力し、stderr に警告を出す（終了コードは 0）
 uzura fetch --format markdown https://example.com
 uzura fetch --format semantic --semantic-depth 5 https://example.com
 uzura fetch --js https://example.com   # ページの script を実行してから出力

@@ -2,7 +2,6 @@ package page
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nyasuto/uzura/internal/dom"
-	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -105,14 +103,10 @@ func TestScriptNavigation(t *testing.T) {
 	srv := serveHTML(map[string]string{
 		"/start": `<script>location.replace("/end")</script>`,
 		"/end":   `<title>End</title>`,
-		"/loop":  `<script>location.reload()</script>`,
 	})
 	defer srv.Close()
 	if p := open(t, srv.URL+"/start"); p.URL() != srv.URL+"/end" {
 		t.Errorf("URL = %s", p.URL())
-	}
-	if err := newPage().Navigate(context.Background(), srv.URL+"/loop"); !errors.Is(err, uzerr.ErrTooManyRedirects) {
-		t.Errorf("reload loop: err = %v", err)
 	}
 }
 
@@ -190,7 +184,8 @@ func TestCrossSiteFormIsLabeled(t *testing.T) {
 		}
 	}))
 	defer target.Close()
-	srv := serveHTML(map[string]string{"/": `<form method="post" action="` + target.URL + `/buy"></form><script>document.forms[0].submit()</script>`})
+	other := strings.Replace(target.URL, "127.0.0.1", "localhost", 1) // another port alone is the same site
+	srv := serveHTML(map[string]string{"/": `<form method="post" action="` + other + `/buy"></form><script>document.forms[0].submit()</script>`})
 	defer srv.Close()
 
 	open(t, srv.URL+"/?secret=1")
@@ -216,6 +211,26 @@ func TestInterceptorSeesScripts(t *testing.T) {
 	}
 	if got := find(t, p, "#m").TextContent(); got != "old" {
 		t.Errorf("blocked script ran: %q", got)
+	}
+}
+
+func TestInterceptorReplacesScripts(t *testing.T) {
+	srv := serveHTML(map[string]string{"/": `<script src="/a.js"></script>`})
+	defer srv.Close()
+	p := newPage()
+	defer p.Close()
+	p.OnRequest(func(r *Request) {
+		if strings.HasSuffix(r.URL, "/a.js") {
+			r.Fulfill(FulfillOption{Body: []byte(`document.title = "replaced"`)})
+		} else {
+			r.Continue()
+		}
+	})
+	if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Document().Title(); got != "replaced" {
+		t.Errorf("title = %q", got)
 	}
 }
 

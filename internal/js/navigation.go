@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+
+	"github.com/nyasuto/uzura/internal/origin"
 )
 
 // Navigation is a page load requested by a link, a form or a script.
@@ -15,9 +17,10 @@ type Navigation struct {
 	URL         string
 	Body        []byte
 	ContentType string
-	// ByScript is set if the page asked for this on its own, as opposed to
-	// while handling a click, a submission or a script of the caller.
-	ByScript bool
+	// ByCaller is set if the caller asked for this, directly or with a click, a
+	// submission or a script. Otherwise it is the page that wants to go there,
+	// and it must not reach private addresses. Leaving this out is the safe side.
+	ByCaller bool
 }
 
 // SetURL sets the URL of the bound document, used to resolve relative URLs.
@@ -109,7 +112,13 @@ func (vm *VM) requestNavigation(nav *Navigation) {
 		vm.pageURL = target
 		return
 	}
-	nav.ByScript = !vm.userAction
+	vm.setPendingNavigation(nav)
+}
+
+// setPendingNavigation is the only place that sets pendingNav, so that no way
+// to navigate can forget to say who asked for it.
+func (vm *VM) setPendingNavigation(nav *Navigation) {
+	nav.ByCaller = vm.userAction
 	vm.pendingNav = nav
 }
 
@@ -149,7 +158,7 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		"host":     func(u *url.URL) string { return u.Host },
 		"hostname": func(u *url.URL) string { return u.Hostname() },
 		"port":     func(u *url.URL) string { return u.Port() },
-		"origin":   Origin,
+		"origin":   origin.Of,
 		"search":   func(u *url.URL) string { return withPrefix("?", u.RawQuery) },
 		"hash":     func(u *url.URL) string { return withPrefix("#", u.EscapedFragment()) },
 		"pathname": func(u *url.URL) string {
@@ -164,7 +173,7 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 	_ = loc.Set("assign", assign)
 	_ = loc.Set("replace", assign)
 	_ = loc.Set("reload", func(goja.FunctionCall) goja.Value {
-		b.vm.pendingNav = &Navigation{Method: http.MethodGet, URL: b.vm.URL(), ByScript: !b.vm.userAction}
+		b.vm.setPendingNavigation(&Navigation{Method: http.MethodGet, URL: b.vm.URL()})
 		return goja.Undefined()
 	})
 	_ = loc.Set("toString", func(goja.FunctionCall) goja.Value { return rt.ToValue(b.vm.URL()) })
@@ -174,12 +183,4 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		_ = obj.DefineAccessorProperty("location", get, rt.ToValue(assign), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	_ = document.DefineAccessorProperty("URL", href, nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-}
-
-// Origin returns the origin of a URL, or "null" if it has none.
-func Origin(u *url.URL) string {
-	if u.Host == "" {
-		return "null"
-	}
-	return u.Scheme + "://" + u.Host
 }

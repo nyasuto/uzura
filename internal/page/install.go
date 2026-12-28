@@ -15,6 +15,7 @@ import (
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
+	"github.com/nyasuto/uzura/internal/origin"
 )
 
 const (
@@ -32,32 +33,79 @@ type document struct {
 	loaderID string // ID of the request that fetched it
 	body     []byte
 	url      string
-	headers  http.Header
-	status   int
-	mimeType string
-	mocked   bool // supplied by an interceptor, not by the network
-	private  bool // came from a private address
+	// responseURL is where the response came from. It differs from url if an
+	// interceptor sent the request elsewhere.
+	responseURL string
+	headers     http.Header
+	status      int
+	mimeType    string
+	mocked      bool // supplied by an interceptor, not by the network
+	private     bool // came from a private address
 }
 
 // navigate loads nav and the navigations that page scripts chain to it. It
-// reports whether the page moved: a script that tries to leave for an address
-// it may not reach has no effect.
+// reports whether the page moved. Once the first document is there, the
+// request has been answered, and repeating it could submit a form twice. So a
+// script that then leads nowhere does not make it fail; the page stays at the
+// last document that did load, and StrandedBy tells why.
 func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
 	for hops := 0; ; hops++ {
-		next, err := p.load(ctx, nav, initiator)
-		if nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress) {
-			p.VM().ReportError(err)
-			return hops > 0, nil
+		var next *js.Navigation
+		if hops > maxClientRedirects {
+			err = fmt.Errorf("%w: scripts kept navigating", uzerr.ErrTooManyRedirects)
+		} else {
+			next, err = p.load(ctx, nav, initiator)
 		}
-		if err != nil || next == nil {
-			return err == nil, err
+		moved = moved || err == nil
+
+		switch {
+		case p.IsClosed():
+			// Whatever the error is, there is no document to return to.
+			return moved, ErrPageClosed
+		case err == nil && next == nil:
+			return true, nil
+		case err == nil:
+			initiator = p.URL()
+			nav = next
+		case moved || !nav.ByCaller && errors.Is(err, uzerr.ErrPrivateAddress):
+			stranded := &StrandedError{URL: nav.URL, Err: err}
+			p.VM().ReportError(stranded)
+			p.setStranded(stranded)
+			return moved, nil
+		default:
+			return false, fmt.Errorf("navigate %s: %w", nav.URL, err)
 		}
-		if hops == maxClientRedirects {
-			return true, fmt.Errorf("navigate %s: %w: scripts kept navigating", next.URL, uzerr.ErrTooManyRedirects)
-		}
-		initiator = p.URL()
-		nav = next
 	}
+}
+
+// StrandedError tells where the scripts of a page wanted to go and why they
+// did not get there.
+type StrandedError struct {
+	URL string
+	Err error
+}
+
+// Error implements the error interface.
+func (e *StrandedError) Error() string {
+	return fmt.Sprintf("could not go on to %s: %s", e.URL, e.Reason())
+}
+
+// Unwrap returns the underlying error for errors.Is/As support.
+func (e *StrandedError) Unwrap() error { return e.Err }
+
+// Reason returns the cause without the URLs that a failed request repeats.
+func (e *StrandedError) Reason() string {
+	var failed *url.Error
+	if errors.As(e.Err, &failed) {
+		return failed.Err.Error()
+	}
+	return e.Err.Error()
+}
+
+func (p *Page) setStranded(err *StrandedError) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.strandedBy = err
 }
 
 // install parses d, runs its scripts if they are enabled and publishes the result as the current
@@ -66,7 +114,7 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error) {
 	doc, err := html.Parse(bytes.NewReader(d.body))
 	if err != nil {
-		return nil, fmt.Errorf("navigate parse %s: %w", d.url, err)
+		return nil, fmt.Errorf("parse: %w", err)
 	}
 	doc.SetQueryEngine(css.NewEngine())
 
@@ -101,6 +149,8 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respHeaders = d.headers
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
+	p.strandedBy = nil
+	pageCtx := p.ctx
 	p.mu.Unlock()
 	if previous != nil {
 		previous.End()
@@ -108,7 +158,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 
 	// Fire background resource hint requests to mimic browser behavior.
 	if !d.mocked {
-		go p.sendResourceHintsBg(d.url, resourceURLs)
+		go p.sendResourceHints(pageCtx, d, resourceURLs)
 	}
 	return next, nil
 }
@@ -126,9 +176,12 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 
 	loader := func(ctx context.Context, url string) (string, error) {
 		if f := fetches.byURL[url]; f != nil {
-			return f.wait(ctx)
+			if src, err := f.wait(ctx); !errors.Is(err, errNotPrefetched) {
+				return src, err
+			}
 		}
-		// An earlier script changed the src or the base URL.
+		// Too much was waiting already, or an earlier script changed the src or
+		// the base URL.
 		return p.fetchScript(ctx, url, d)
 	}
 	err := vm.LoadScripts(ctx, loader)
@@ -143,41 +196,33 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 // fetchScript downloads an external script. A request interceptor can block,
 // redirect or replace it, like any other request.
 func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (string, error) {
-	headers := siteHeaders(scriptURL, d.url)
-	fetcher := p.scriptFetcher(d.private)
+	headers := network.SiteHeaders(scriptURL, d.url)
+	fetcher := p.pageFetcher(d.private)
 
-	p.mu.Lock()
-	interceptor := p.requestInterceptor
-	p.mu.Unlock()
-	if interceptor != nil {
-		result, err := p.interceptScript(ctx, interceptor, scriptURL)
-		if err != nil {
-			return "", fmt.Errorf("script %s: intercept: %w", scriptURL, err)
+	result, err := p.interceptScript(ctx, scriptURL)
+	if err != nil {
+		return "", fmt.Errorf("script %s: %w", scriptURL, err)
+	}
+	switch result.Action {
+	case InterceptFulfill:
+		return string(result.ResponseBody), nil
+	case InterceptContinue:
+		if result.URL != "" && result.URL != scriptURL {
+			scriptURL = result.URL
+			fetcher = p.fetcher // chosen by the caller, not by the page
 		}
-		if result != nil {
-			switch result.Action {
-			case InterceptFail:
-				return "", fmt.Errorf("script %s: blocked by client", scriptURL)
-			case InterceptFulfill:
-				return string(result.ResponseBody), nil
-			case InterceptContinue:
-				if result.URL != "" {
-					scriptURL = result.URL
-					fetcher = p.fetcher // chosen by the caller, not by the page
-				}
-				for k, v := range result.Headers {
-					headers[k] = v
-				}
-			}
+		for k, v := range result.Headers {
+			headers[k] = v
 		}
 	}
 	return fetcher.FetchScript(ctx, scriptURL, headers)
 }
 
-// scriptFetcher returns the fetcher for what the scripts of a page request.
-// They cannot use the browser to get at the machine or the network it runs on,
-// unless their page comes from there too, as with a local development server.
-func (p *Page) scriptFetcher(private bool) *network.Fetcher {
+// pageFetcher returns the fetcher for what a page requests on its own: with
+// its scripts, or as a resource hint. It cannot use the browser to get at the
+// machine or the network it runs on, unless the page comes from there too, as
+// with a local development server.
+func (p *Page) pageFetcher(private bool) *network.Fetcher {
 	if private {
 		return p.fetcher
 	}
@@ -186,13 +231,13 @@ func (p *Page) scriptFetcher(private bool) *network.Fetcher {
 
 // interceptScript asks the interceptor about a script. Scripts are fetched in
 // parallel, but an interceptor only ever has to handle one request at a time.
-func (p *Page) interceptScript(ctx context.Context, interceptor RequestInterceptor, scriptURL string) (*InterceptResult, error) {
+func (p *Page) interceptScript(ctx context.Context, scriptURL string) (*InterceptResult, error) {
 	p.scriptInterceptMu.Lock()
 	defer p.scriptInterceptMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return interceptor(ctx, InterceptedRequest{
+	return p.intercept(ctx, InterceptedRequest{
 		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
 		URL:       scriptURL,
 		Method:    http.MethodGet,
@@ -207,7 +252,7 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 	if initiator == "" {
 		return nil
 	}
-	h := siteHeaders(nav.URL, initiator)
+	h := network.SiteHeaders(nav.URL, initiator)
 	if nav.Method == http.MethodPost {
 		h.Set("Origin", originOf(initiator))
 		h.Set("Content-Type", nav.ContentType)
@@ -219,11 +264,10 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 // response came from a private address.
 func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (resp *http.Response, private bool, err error) {
 	fetcher := p.fetcher
-	// Without page scripts, or if an interceptor chose the target, it is the
-	// caller who wants to go there.
-	if nav.ByScript && p.enableScripts && target == nav.URL {
+	// If an interceptor chose the target, it is the caller who wants to go there.
+	if !nav.ByCaller && target == nav.URL {
 		p.mu.Lock()
-		fetcher = p.scriptFetcher(p.private)
+		fetcher = p.pageFetcher(p.private)
 		p.mu.Unlock()
 	}
 	ctx, fromPrivate := fetcher.TraceServer(ctx)
@@ -235,29 +279,12 @@ func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, head
 	return resp, fromPrivate(), err
 }
 
-// siteHeaders describes a request made by the page at from. Servers use these
-// to reject forged cross-site requests, so they must be truthful.
-func siteHeaders(target, from string) http.Header {
-	h := make(http.Header)
-	if originOf(target) == originOf(from) {
-		h.Set("Sec-Fetch-Site", "same-origin")
-		if u, err := url.Parse(from); err == nil {
-			u.Fragment, u.User = "", nil
-			h.Set("Referer", u.String())
-		}
-		return h
-	}
-	h.Set("Sec-Fetch-Site", "cross-site")
-	h.Set("Referer", originOf(from)+"/")
-	return h
-}
-
 func originOf(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "null"
 	}
-	return js.Origin(u)
+	return origin.Of(u)
 }
 
 func isHTML(mimeType string) bool {
