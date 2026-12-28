@@ -10,13 +10,6 @@ type PageRef struct {
 	JS     bool   `json:"js,omitempty"`
 }
 
-func (r PageRef) validate() error {
-	if r.PageID == "" && r.URL == "" {
-		return &RPCError{Code: CodeInvalidParams, Message: "page_id or url is required"}
-	}
-	return nil
-}
-
 // jsProperty is the input that chooses between the static page and the page
 // with its scripts running.
 const jsProperty = `"js": {

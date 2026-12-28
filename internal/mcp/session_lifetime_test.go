@@ -44,14 +44,14 @@ func TestPageSession_LimitClosesLeastRecentlyUsed(t *testing.T) {
 		closed bool
 	}{{a, false}, {b, true}, {c, false}} {
 		_, err := ps.Open(context.Background(), PageRef{PageID: tt.h.id})
-		if tt.h.IsClosed() != tt.closed || (err != nil) != tt.closed {
-			t.Errorf("%s: closed=%v err=%v, want closed=%v", tt.h.key.url, tt.h.IsClosed(), err, tt.closed)
+		if tt.h.page.IsClosed() != tt.closed || (err != nil) != tt.closed {
+			t.Errorf("%s: closed=%v err=%v, want closed=%v", tt.h.key.url, tt.h.page.IsClosed(), err, tt.closed)
 		}
 		if tt.closed && (err == nil || !strings.Contains(err.Error(), "open it again with its url")) {
 			t.Errorf("the error does not say how to go on: %v", err)
 		}
 	}
-	if again := open("/b"); again == b || again.IsClosed() {
+	if again := open("/b"); again == b || again.page.IsClosed() {
 		t.Error("the URL of a closed page did not open a new one")
 	}
 }
@@ -81,11 +81,11 @@ func TestPageSession_ClosesIdlePages(t *testing.T) {
 	ps.mu.Unlock()
 
 	select {
-	case <-idle.Context().Done():
+	case <-idle.page.Context().Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the idle page was not closed")
 	}
-	if used.IsClosed() {
+	if used.page.IsClosed() {
 		t.Error("the page in use was closed")
 	}
 	ps.mu.Lock()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/nyasuto/uzura/internal/markdown"
+	"github.com/nyasuto/uzura/internal/page"
 )
 
 // EvaluateParams represents the arguments for the evaluate tool.
@@ -51,9 +52,6 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if err := params.validate(); err != nil {
-		return nil, err
-	}
 	if params.Script == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "script is required"}
 	}
@@ -68,8 +66,8 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 
 	var val any
 	var navigated bool
-	err = session.Act(p, func() (err error) {
-		val, navigated, err = p.Evaluate(ctx, params.Script)
+	err = session.Act(p, func(pg *page.Page) (err error) {
+		val, navigated, err = pg.Evaluate(ctx, params.Script)
 		return err
 	})
 	if err != nil {

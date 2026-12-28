@@ -88,7 +88,6 @@ func TestEvaluate_MissingParams(t *testing.T) {
 		name string
 		args string
 	}{
-		{"missing url", `{"script":"1+1"}`},
 		{"missing script", `{"url":"http://example.com"}`},
 	}
 

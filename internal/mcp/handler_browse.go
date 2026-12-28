@@ -36,9 +36,6 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if err := params.validate(); err != nil {
-		return nil, err
-	}
 	if params.Format == "" {
 		params.Format = "text"
 	}

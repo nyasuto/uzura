@@ -16,6 +16,12 @@ func newTestServer(ts *httptest.Server) *Server {
 	return s
 }
 
+// body returns the last item of a result: the content of the page, without the
+// page ID and the notices that may come before it.
+func (r *ToolCallResult) body() string {
+	return r.Content[len(r.Content)-1].Text
+}
+
 func callTool(s *Server, name, args string) (*Response, *ToolCallResult) {
 	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, args)
 	respData := s.HandleMessage([]byte(req))
@@ -53,7 +59,7 @@ func TestBrowse_TextFormat(t *testing.T) {
 	if len(result.Content) != 2 || !strings.HasPrefix(result.Content[0].Text, "page_id: ") {
 		t.Fatalf("want the page ID and the body, got %+v", result.Content)
 	}
-	text := result.Content[1].Text
+	text := result.body()
 	if !strings.Contains(text, "Hello World") {
 		t.Errorf("text output should contain 'Hello World', got: %s", text)
 	}
@@ -79,7 +85,7 @@ func TestBrowse_HTMLFormat(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("unexpected error: %s", result.Content[0].Text)
 	}
-	html := result.Content[1].Text
+	html := result.body()
 	if !strings.Contains(html, `<div id="main">`) {
 		t.Errorf("html output should contain div, got: %s", html)
 	}
@@ -104,7 +110,7 @@ func TestBrowse_JSONFormat(t *testing.T) {
 	}
 
 	var tree map[string]any
-	if err := json.Unmarshal([]byte(result.Content[1].Text), &tree); err != nil {
+	if err := json.Unmarshal([]byte(result.body()), &tree); err != nil {
 		t.Fatalf("json output should be valid JSON: %v", err)
 	}
 	if tree["nodeName"] != "HTML" {
@@ -128,21 +134,6 @@ func TestBrowse_NetworkError(t *testing.T) {
 	}
 	if !strings.Contains(result.Content[0].Text, "error") {
 		t.Errorf("expected error message, got: %s", result.Content[0].Text)
-	}
-}
-
-func TestBrowse_MissingURL(t *testing.T) {
-	s := NewServer()
-	RegisterBrowseTool(s)
-
-	args := `{"format":"text"}`
-	resp, _ := callTool(s, "browse", args)
-
-	if resp.Error == nil {
-		t.Fatal("expected RPC error for missing url")
-	}
-	if resp.Error.Code != CodeInvalidParams {
-		t.Errorf("error code = %d, want %d", resp.Error.Code, CodeInvalidParams)
 	}
 }
 
@@ -183,7 +174,7 @@ algorithm to confidently identify this as the main content area.</p>
 		t.Fatalf("unexpected error: %s", result.Content[0].Text)
 	}
 
-	md := result.Content[1].Text
+	md := result.body()
 
 	// Should have frontmatter
 	if !strings.Contains(md, "---\n") {
@@ -226,7 +217,7 @@ func TestBrowse_MarkdownFallback(t *testing.T) {
 		t.Fatalf("unexpected error: %s", result.Content[0].Text)
 	}
 
-	md := result.Content[1].Text
+	md := result.body()
 	if !strings.Contains(md, "---\n") {
 		t.Error("fallback markdown should still have frontmatter")
 	}
@@ -263,7 +254,7 @@ func TestBrowse_TextSkipsScriptStyleHidden(t *testing.T) {
 	if result == nil || result.IsError {
 		t.Fatal("expected successful result")
 	}
-	text := result.Content[1].Text
+	text := result.body()
 
 	// Should contain visible text
 	if !strings.Contains(text, "Visible paragraph") {
@@ -320,7 +311,7 @@ func TestBrowse_TextSizeReduction(t *testing.T) {
 	args := fmt.Sprintf(`{"url":%q}`, ts.URL)
 	_, result := callTool(s, "browse", args)
 
-	text := result.Content[1].Text
+	text := result.body()
 	if !strings.Contains(text, "Real content") {
 		t.Error("output should contain real content")
 	}
@@ -347,7 +338,7 @@ func TestBrowse_MaxLength(t *testing.T) {
 		if result == nil || result.IsError {
 			t.Fatal("expected successful result")
 		}
-		text := result.Content[1].Text
+		text := result.body()
 		if !strings.HasSuffix(text, "[truncated]") {
 			t.Errorf("truncated output should end with [truncated], got suffix: %q", text[len(text)-20:])
 		}
@@ -361,7 +352,7 @@ func TestBrowse_MaxLength(t *testing.T) {
 		// 5000 chars is well under 100KB, so no truncation
 		args := fmt.Sprintf(`{"url":%q}`, ts.URL)
 		_, result := callTool(s, "browse", args)
-		text := result.Content[1].Text
+		text := result.body()
 		if strings.Contains(text, "[truncated]") {
 			t.Error("small content should not be truncated with default limit")
 		}
@@ -380,7 +371,7 @@ func TestBrowse_DefaultMaxLengthTruncates(t *testing.T) {
 	s := newTestServer(ts)
 	args := fmt.Sprintf(`{"url":%q}`, ts.URL)
 	_, result := callTool(s, "browse", args)
-	text := result.Content[1].Text
+	text := result.body()
 	if !strings.HasSuffix(text, "[truncated]") {
 		t.Error("large content should be truncated by default 100KB limit")
 	}
@@ -405,7 +396,7 @@ func TestBrowse_DefaultFormatIsText(t *testing.T) {
 		t.Fatalf("unexpected error: %s", result.Content[0].Text)
 	}
 	// Default format is text — should NOT contain HTML tags.
-	text := result.Content[1].Text
+	text := result.body()
 	if strings.Contains(text, "<body>") {
 		t.Errorf("text format should not contain HTML tags, got: %s", text)
 	}

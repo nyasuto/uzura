@@ -22,32 +22,15 @@ const (
 	pageIdleTimeout = 30 * time.Minute
 )
 
-// pageKey identifies a page for callers that name it by URL. A page opened
-// with its scripts running is a different one from the static page at the same URL.
-type pageKey struct {
-	url string
-	js  bool
-}
-
-// heldPage is a page kept between tool calls. It has its own cookies, which
-// stay with it wherever it navigates.
-type heldPage struct {
-	*page.Page
-	id       string
-	key      pageKey // the URL that the caller asked for, or that an action led to
-	lastUsed time.Time
-	nodes    map[int]*dom.Element // semantic tree NodeID → element of the current document
-}
-
-// shows reports whether the page is what a caller who asks for url gets. Its
-// own URL is another one than its key if the server redirected.
-func (h *heldPage) shows(url string) bool {
-	return url == h.key.url || url == h.URL()
-}
-
 // PageSession holds the pages that tools work on. Callers name them by the ID
-// that browse returned or by URL. What makes a page load another document has
-// to go through Act, which keeps the session's records of the page right.
+// that browse returned or by URL.
+//
+// It does not build on browser.Browser, which decides about scripts for all of
+// its pages at once and refuses new pages at its limit instead of closing old ones.
+//
+// Tools have to be called one at a time, as Server.Serve does: mu only guards
+// against closeIdle, which runs on a timer. Calling them in parallel would take
+// a lock per page, and a way to not close a page that is in use.
 type PageSession struct {
 	mu          sync.Mutex
 	pages       map[string]*heldPage // by ID
@@ -95,6 +78,9 @@ func (ps *PageSession) Open(ctx context.Context, ref PageRef) (*heldPage, error)
 // reports whether the page was returned as it was. If a fetch fails, the page
 // stays as it was.
 func (ps *PageSession) Browse(ctx context.Context, ref PageRef, reload bool) (h *heldPage, held bool, err error) {
+	if ref.PageID == "" && ref.URL == "" {
+		return nil, false, errors.New("page_id or url is required")
+	}
 	h, err = ps.find(ref)
 	if err != nil {
 		return nil, false, err
@@ -176,7 +162,7 @@ func (ps *PageSession) openNew(ctx context.Context, key pageKey) (*heldPage, err
 	}
 	// The ID is random, so that one from before a restart of the server cannot
 	// name a page of this one.
-	h := &heldPage{Page: p, id: "p_" + strings.ToLower(rand.Text()[:8]), key: key, lastUsed: time.Now()}
+	h := &heldPage{page: p, id: "p_" + strings.ToLower(rand.Text()[:8]), key: key, lastUsed: time.Now()}
 	ps.pages[h.id] = h
 	if ps.expiry == nil {
 		ps.expiry = time.AfterFunc(ps.idleTimeout, ps.closeIdle)
@@ -190,7 +176,7 @@ func (ps *PageSession) navigate(ctx context.Context, h *heldPage, url string) er
 	if !h.shows(url) {
 		key = url
 	}
-	err := ps.Act(h, func() error { return h.Navigate(ctx, url) })
+	err := ps.Act(h, func(p *page.Page) error { return p.Navigate(ctx, url) })
 	if err == nil {
 		// Callers go on with the URL they asked for, also after a redirect.
 		ps.mu.Lock()
@@ -203,9 +189,9 @@ func (ps *PageSession) navigate(ctx context.Context, h *heldPage, url string) er
 // Act runs an action that may make h load another document. By URL the page is
 // then found under its new one, which matters for form results because they
 // cannot be fetched again. Asking for the old URL loads it afresh.
-func (ps *PageSession) Act(h *heldPage, action func() error) error {
+func (ps *PageSession) Act(h *heldPage, action func(*page.Page) error) error {
 	doc := h.Document()
-	err := action()
+	err := action(h.page)
 	if h.Document() != doc { // also possible with an error, if scripts went on from there
 		ps.mu.Lock()
 		h.key.url = h.URL()
@@ -257,7 +243,7 @@ func (ps *PageSession) leastRecentlyUsed() *heldPage {
 // drop closes h and forgets it. ps.mu must be held.
 func (ps *PageSession) drop(h *heldPage) {
 	delete(ps.pages, h.id)
-	_ = h.Close()
+	_ = h.page.Close()
 }
 
 // Close closes all held pages.

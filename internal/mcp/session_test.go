@@ -40,7 +40,7 @@ func TestPageSession_CachesPage(t *testing.T) {
 	if n := len(result2.Content); n != 2 || !strings.HasPrefix(result2.Content[0].Text, result1.Content[0].Text+"\ncached: loaded ") {
 		t.Fatalf("second result is not marked as cached: %+v", result2.Content)
 	}
-	if result1.Content[1].Text != result2.Content[1].Text {
+	if result1.body() != result2.body() {
 		t.Error("cached results should be identical")
 	}
 

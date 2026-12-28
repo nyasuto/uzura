@@ -153,12 +153,13 @@ func TestSubprocess_PageIDErrors(t *testing.T) {
 	closed := p.openPage(t, map[string]any{"url": ts.URL + "/closed"})
 	p.callTool(t, "close_page", map[string]any{"page_id": closed})
 
-	tests := []struct {
+	type errorTest struct {
 		name, tool string
 		args       map[string]any
 		isError    bool
 		want       string
-	}{
+	}
+	tests := []errorTest{
 		{"unknown", "browse", map[string]any{"page_id": "p_unknown"}, true, "no page p_unknown: pages close after 30 minutes"},
 		{"unknown with a URL", "browse", map[string]any{"page_id": "p_unknown", "url": ts.URL}, true, "no page p_unknown"},
 		{"closed", "query", map[string]any{"page_id": closed, "selector": "p"}, true, "open it again with its url"},
@@ -167,6 +168,10 @@ func TestSubprocess_PageIDErrors(t *testing.T) {
 		{"js on a static page", "browse", map[string]any{"page_id": static, "js": true}, true, "opened without js"},
 		{"js is remembered", "browse", map[string]any{"page_id": scripted}, false, "script ran"},
 		{"js by default stays static", "browse", map[string]any{"page_id": static}, false, "static"},
+	}
+	for _, tool := range []string{"browse", "semantic_tree", "query", "evaluate", "interact"} {
+		args := map[string]any{"selector": "p", "script": "1", "action": "click"}
+		tests = append(tests, errorTest{"no page for " + tool, tool, args, true, "page_id or url is required"})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

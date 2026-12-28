@@ -122,7 +122,6 @@ func TestQuery_MissingParams(t *testing.T) {
 		name string
 		args string
 	}{
-		{"missing url", `{"selector":"p"}`},
 		{"missing selector", `{"url":"http://example.com"}`},
 	}
 

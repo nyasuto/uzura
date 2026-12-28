@@ -76,9 +76,6 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if err := params.validate(); err != nil {
-		return nil, err
-	}
 	if params.Selector == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "selector is required"}
 	}

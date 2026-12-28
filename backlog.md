@@ -26,7 +26,7 @@
 | [#34](https://github.com/nyasuto/uzura/issues/34) text 出力の空白と option | medium | 未着手。連続した空行と、全 option の文字列がそのまま出る |
 | [#35](https://github.com/nyasuto/uzura/issues/35) query 0 件時のヒント | medium | 未着手。`total: 0` だけを返す |
 | [#37](https://github.com/nyasuto/uzura/issues/37) interact のアクション | medium | 一部済み。`submit` と、クリックによる checkbox / radio の切り替えは #91 で対応。`select`、`check` / `uncheck`、`press`、`hover` は未着手 |
-| [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある |
+| [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある。`internal/browser` の `Browser` は自分のテスト以外から使われておらず、MCP は別に `internal/mcp` の `PageSession` でページを持つ（理由は `session.go`）。公開 API の土台をどちらにするか先に決め、もう一方は消す |
 | [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない。使えるのは `js` を指定したときだけになる |
 | [#40](https://github.com/nyasuto/uzura/issues/40) 出力サイズの計測 | low | 未着手。競合との比較から、自分の出力を CI で見張る内容に書き直した。出力の削減（#34、#35、#41）の前に入れると、効果を数字で確かめられる |
 | [#41](https://github.com/nyasuto/uzura/issues/41) NodeID で query | low | 未着手。NodeID は `interact` の `node:N` でだけ使える |
@@ -39,7 +39,7 @@
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。
 - **`browse` の未知の `format`。** `semantic` などを渡すと、エラーにならず text を返す。
 - **CDP のキーボード入力と Playwright のクリック。** Puppeteer の `page.click()` は動くが、`page.type()` に必要な `Input.dispatchKeyEvent` と、Playwright の `page.click()` は未対応。Playwright は 32 KB を超える script を送るため、WebSocket の読み取り上限で切断される。非同期ジェネレーターは goja が解釈できないので、CDP から来た script では同期の形に置き換えている（`internal/cdp/syntax.go`）。
-- **開いたページを `js: true` に切り替える。** `js` なしの `page_id` に `needs js` と出ても、URL から開き直すしかなく、ログインなどの Cookie は引き継げない。
+- **開いたページを `js: true` に切り替える。** `js` なしの `page_id` に `needs js` と出ても、URL から開き直すしかなく、ログインなどの Cookie は引き継げない。Cookie は `Fetcher` が持ち、script の有無は `page.New` で決まるので、`heldPage` に `Fetcher` を持たせ、同じ `Fetcher` で `Page` を作り直して差し替える形になりそう（試していない）。
 - **`interact` の `node:N` の説明。** ツール定義に書かれておらず、AI からは使えることが分からない。
 - **既定の User-Agent。** Chrome 130 のまま固定されている。
 - **PDF や画像を開いたとき。** HTML として読むので、意味のない文字列が本文になる。読めない理由として `Content-Type` を返すとよい。

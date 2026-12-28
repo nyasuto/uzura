@@ -22,7 +22,7 @@ MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Deskto
 - **静的が既定** — ページの script は指定したときだけ実行。リンクとフォームは script なしで動作
 - **JavaScript 実行** — goja による ES6 対応の JS エンジン内蔵
 - **ネットワークインターセプト** — リクエスト/レスポンスの監視・書き換え
-- **マルチタブ** — 複数ページの並行操作、BrowserContext によるセッション分離
+- **マルチタブ** — 複数ページの並行操作、Cookie はページごとに分離（MCP の `page_id`）
 
 ## 実サイト互換性（30サイトテスト、2026-04-05 時点）
 
