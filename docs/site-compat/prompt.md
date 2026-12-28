@@ -121,4 +121,4 @@ query url={url} selector="form"
 - タイムアウト: 各リクエストは30秒以内
 - robots.txt: --obey-robots を有効にする
 - 失敗時: エラーメッセージを記録して次のサイトへ進む
-- 結果ファイル: `site-compatibility-{YYYY-MM-DD}.md` として保存
+- 結果ファイル: `docs/site-compat/{YYYY-MM-DD}.md` として保存
