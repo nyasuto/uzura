@@ -8,10 +8,10 @@ import (
 	"github.com/nyasuto/uzura/internal/js"
 )
 
-// goja cannot parse asynchronous generators and "for await". Puppeteer uses
-// both in the helpers that it loads before it looks up an element, although it
-// only iterates over plain lists there. The synchronous forms do the same for
-// anything but promises.
+// goja cannot parse asynchronous generators. Puppeteer uses them in the helpers
+// that it loads before it looks up an element, although it only iterates over
+// plain lists there. Synchronous generators do the same for anything but
+// promises, but may contain neither "for await" nor "await".
 var asyncIteration = []struct {
 	pattern *regexp.Regexp
 	sync    string

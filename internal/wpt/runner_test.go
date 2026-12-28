@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -354,26 +355,35 @@ test(function() { assert_true(true); }, "test a");
 	}
 }
 
-// Regression test for issue #59: a goja parser panic (e.g. on the code-point
-// escape \u{10ffff}) must not crash the runner process; the test file is
-// reported as FAIL and the run continues.
-func TestRunFile_ScriptPanicRecovered(t *testing.T) {
+// Regression test for issue #59: goja used to panic on the largest code-point
+// escape.
+func TestRunFile_MaxCodePointEscape(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, dir, "panic.html", `<!DOCTYPE html>
+	writeTestFile(t, dir, "escape.html", `<!DOCTYPE html>
 <script>
 test(function() {
     var s = "\u{10ffff}";
-    assert_true(s.length > 0);
+    assert_equals(s.length, 2);
 }, "max code point escape");
 </script>`)
 
 	r := &Runner{WPTDir: dir}
-	result := r.RunFile("panic.html")
+	if result := r.RunFile("escape.html"); result.Status != StatusPass {
+		t.Errorf("status = %s, want PASS (message=%q)", result.Status, result.Message)
+	}
+}
+
+func TestRecoverAsFail(t *testing.T) {
+	result := &TestResult{Test: "panic.html"}
+	func() {
+		defer recoverAsFail(result)
+		panic("boom")
+	}()
 
 	if result.Status != StatusFail {
-		t.Errorf("expected FAIL for panicking script, got %s", result.Status)
+		t.Errorf("status = %s, want FAIL", result.Status)
 	}
-	if result.Message == "" {
-		t.Error("expected panic message in result, got empty")
+	if !strings.Contains(result.Message, "boom") {
+		t.Errorf("message = %q, want the panic value", result.Message)
 	}
 }

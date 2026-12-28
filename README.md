@@ -90,6 +90,8 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
+ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
+
 #### ページの script
 
 既定では、ページの script も、`onclick` や `onsubmit` などの属性も実行しません。リンク移動、入力、送信、チェックボックス、Cookie はそのまま使えます。`evaluate` に渡した script は、`js` の指定に関係なく動きます。
@@ -139,6 +141,11 @@ console.log(title);
 ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。
 
 Puppeteer の `page.click()` でリンクやボタンを押すと、`page.waitForNavigation()` で移動を待てます。レイアウトは計算しないので、`getBoundingClientRect()` などが返す位置は、要素を特定するための仮の値です。画面上の見た目の座標を指定したクリック、キーボード入力（`page.type()`）、Playwright の `page.click()` には未対応です。
+
+CDP サーバーには認証がないため、既定では自分のマシン（`127.0.0.1`）からの接続だけを受け付けます。コンテナの外など、別のマシンから使うときは `uzura serve --host 0.0.0.0` で待ち受けを広げ、接続元はファイアウォールなどで制限してください。
+
+- Web ページからの接続（`Origin` が別サイトのもの）は拒否します。
+- ホスト名で接続できるのは `localhost` と `--host` に指定した名前だけです。それ以外は IP アドレスで接続してください。
 
 ## 開発
 
