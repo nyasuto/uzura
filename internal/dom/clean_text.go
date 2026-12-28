@@ -41,6 +41,21 @@ func CleanTextContent(n Node, skip ...string) string {
 	return w.sb.String()
 }
 
+// ElementText returns the text of a single element that a caller picked, as
+// CleanTextContent does for a page. Scripts stay as they are, because line
+// breaks matter in them. If all of the text is hidden, as in an icon link, it
+// is returned rather than none.
+func ElementText(el *Element) string {
+	switch el.LocalName() {
+	case "script", "style":
+		return el.TextContent()
+	}
+	if text := CleanTextContent(el); text != "" {
+		return text
+	}
+	return CleanTextLine(el, LineOptions{Hidden: true})
+}
+
 // LineOptions change what CleanTextLine returns.
 type LineOptions struct {
 	Skip   []string // names of elements to leave out

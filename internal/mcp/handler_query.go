@@ -122,7 +122,7 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 
 	results := make([]QueryResult, 0, len(sliced))
 	for _, el := range sliced {
-		qr := QueryResult{Text: queryText(el)}
+		qr := QueryResult{Text: dom.ElementText(el)}
 		if params.HTML {
 			qr.OuterHTML = dom.OuterHTML(el)
 		}
@@ -153,18 +153,4 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	}
 
 	return contentResult(openNotice(params.PageRef, p), strings.TrimSuffix(data.String(), "\n")), nil
-}
-
-// queryText returns the text of el as browse does. Scripts stay as they are,
-// because line breaks matter in them. If all of the text is hidden, as in an
-// icon link, it is returned rather than none.
-func queryText(el *dom.Element) string {
-	switch el.LocalName() {
-	case "script", "style":
-		return el.TextContent()
-	}
-	if text := dom.CleanTextContent(el); text != "" {
-		return text
-	}
-	return dom.CleanTextLine(el, dom.LineOptions{Hidden: true})
 }

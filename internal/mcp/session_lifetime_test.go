@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/semantic"
 )
 
 func newLifetimeSession(t *testing.T) (ps *PageSession, open func(path string) *heldPage) {
@@ -61,11 +61,11 @@ func TestPageSession_LimitClosesLeastRecentlyUsed(t *testing.T) {
 func TestPageSession_FreesNodes(t *testing.T) {
 	ps, open := newLifetimeSession(t)
 	h := open("/a")
-	ps.SetNodeMap(h, map[int]*dom.Element{1: h.Document().DocumentElement()})
+	ps.SetTree(h, semantic.NewSnapshot(h.Document(), 0))
 	if _, _, err := ps.Browse(context.Background(), PageRef{PageID: h.id}, true); err != nil {
 		t.Fatal(err)
 	}
-	if h.nodes != nil {
+	if h.tree != nil {
 		t.Error("the nodes of the old document are still held")
 	}
 }

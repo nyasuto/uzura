@@ -6,6 +6,7 @@ import (
 
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/page"
+	"github.com/nyasuto/uzura/internal/semantic"
 )
 
 // pageKey identifies a page for callers that name it by URL. A page opened
@@ -26,7 +27,7 @@ type heldPage struct {
 	id       string     // the page_id of the tools
 	key      pageKey    // the URL that the caller asked for, or that an action led to
 	lastUsed time.Time
-	nodes    map[int]*dom.Element // semantic tree NodeID → element of the current document
+	tree     *semantic.Snapshot // the last one of the current document, or nil
 }
 
 // Document returns the current document, or nil if the page was closed.

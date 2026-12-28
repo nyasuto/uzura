@@ -142,20 +142,15 @@ func nodeToMap(n dom.Node) map[string]interface{} {
 }
 
 func renderSemantic(doc *dom.Document, maxDepth int) string {
-	b := semantic.NewBuilder()
-	nodes := b.Build(doc)
-	nodes = semantic.CompressTree(b, nodes, maxDepth)
+	tree := semantic.NewSnapshot(doc, maxDepth)
 
 	var sb strings.Builder
 
 	// Count interactive elements for summary
 	interactCount := 0
-	countInteractive(nodes, &interactCount)
+	countInteractive(tree.Nodes, &interactCount)
 
-	for _, n := range nodes {
-		sb.WriteString(n.Format(0))
-	}
-
+	sb.WriteString(tree.String())
 	if sb.Len() == 0 {
 		sb.WriteString("(no semantic structure found)\n")
 	}

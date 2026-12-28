@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/network"
 	"github.com/nyasuto/uzura/internal/page"
+	"github.com/nyasuto/uzura/internal/semantic"
 )
 
 const (
@@ -25,8 +25,8 @@ const (
 // PageSession holds the pages that tools work on. Callers name them by the ID
 // that browse returned or by URL.
 //
-// It does not build on browser.Browser, which decides about scripts for all of
-// its pages at once and refuses new pages at its limit instead of closing old ones.
+// It does not build on the public Browser of the module root, whose pages share
+// their cookies and which does not keep track of them.
 //
 // Tools have to be called one at a time, as Server.Serve does: mu only guards
 // against closeIdle, which runs on a timer. Calling them in parallel would take
@@ -48,19 +48,11 @@ func NewPageSession() *PageSession {
 	}
 }
 
-// SetNodeMap stores the semantic tree NodeID → DOM element mapping of h.
-func (ps *PageSession) SetNodeMap(h *heldPage, m map[int]*dom.Element) {
+// SetTree stores the semantic tree of h, whose NodeIDs callers may then use.
+func (ps *PageSession) SetTree(h *heldPage, tree *semantic.Snapshot) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	h.nodes = m
-}
-
-// GetNodeByID returns the DOM element for a NodeID of the last semantic tree
-// of h, or nil if there is none for its current document.
-func (ps *PageSession) GetNodeByID(h *heldPage, id int) *dom.Element {
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	return h.nodes[id]
+	h.tree = tree
 }
 
 // Open returns the page that ref names. A URL that no held page is at is
@@ -195,7 +187,7 @@ func (ps *PageSession) Act(h *heldPage, action func(*page.Page) error) error {
 	if h.Document() != doc {
 		ps.mu.Lock()
 		h.key.url = h.URL()
-		h.nodes = nil
+		h.tree = nil
 		ps.mu.Unlock()
 	}
 	return err
