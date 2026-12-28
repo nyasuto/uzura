@@ -110,12 +110,12 @@ func (b *Builder) processInteractive(elem *dom.Element) *SemanticNode {
 		}
 		sn := b.makeNode("link", elem)
 		sn.Value = href
-		sn.Name = elementName(elem)
+		sn.Name = controlName(elem)
 		return sn
 
 	case "button":
 		sn := b.makeNode("button", elem)
-		sn.Name = elementName(elem)
+		sn.Name = controlName(elem)
 		return sn
 
 	case "input":
@@ -202,8 +202,11 @@ func (b *Builder) inputName(elem *dom.Element) string {
 		if doc := elem.OwnerDocument(); doc != nil {
 			labels := doc.GetElementsByTagName("label")
 			for _, labelEl := range labels {
-				if labelEl.GetAttribute("for") == id {
-					return labelText(labelEl)
+				if labelEl.GetAttribute("for") != id {
+					continue
+				}
+				if text := labelText(labelEl); text != "" {
+					return text
 				}
 			}
 		}
@@ -243,10 +246,19 @@ func elementName(elem *dom.Element) string {
 	if label := elem.GetAttribute("aria-label"); label != "" {
 		return label
 	}
-	return truncateText(dom.CleanTextLine(elem), maxNameLength)
+	return shortText(elem)
+}
+
+// controlName names a link or button. One that has nothing but a hidden icon,
+// such as "×", is named by it rather than not at all.
+func controlName(elem *dom.Element) string {
+	if name := elementName(elem); name != "" {
+		return name
+	}
+	return dom.CleanTextLine(elem, dom.LineOptions{Hidden: true, MaxLen: maxNameLength})
 }
 
 // labelText returns the text of a <label> without that of the controls in it.
 func labelText(label *dom.Element) string {
-	return dom.CleanTextLine(label, "select", "textarea")
+	return shortText(label, "select", "textarea")
 }

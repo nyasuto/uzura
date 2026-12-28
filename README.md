@@ -83,7 +83,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 | `interact` | 要素のクリック・フォーム入力・フォーム送信 | `page_id`, `selector`, `action` (click/fill/submit), `value` |
 | `close_page` | 保持しているページを閉じて、Cookie を破棄 | `page_id` |
 
-`browse` の text は、ブロックごとに 1 行、表のセルはタブ区切りで返します（`<pre>` の中はそのまま）。text と markdown の選択欄は `[select: 東京都 (48 options)]` のように、選択中の項目と件数だけにします。選択肢の一覧は、`query` に `select[name="pref"] option` のようなセレクターを渡すと取れます。
+`browse` の text は、ブロックごとに 1 行、表のセルはタブ区切りで返します（`<pre>` の中はそのまま）。複数行になるセルは、続けずに別の行にします。選択欄は `[select: 東京都 (48 options)]` のように、選択中の項目と件数だけにします。選択肢の一覧は、`query` に `selector: select[name="pref"] option` と `attribute: value` を渡すと取れます。markdown は本文だけを取り出すので、選択欄が省かれることがあります。
 
 `close_page` 以外は、`page_id` の代わりに `url` と `js`（既定は `false`）でもページを指定できます。
 

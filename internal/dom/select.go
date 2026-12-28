@@ -47,28 +47,69 @@ func SelectedOptions(sel *Element) []*Element {
 	return nil
 }
 
-// OptionText returns the text of an <option> as a browser shows it.
-func OptionText(opt *Element) string {
-	return strings.Join(strings.Fields(opt.TextContent()), " ")
-}
+// maxSelectedText limits what the chosen options add to an output, because a
+// <select multiple> may have any number of them.
+const maxSelectedText = 100
 
-// SelectedText returns the texts of the chosen options, separated by commas.
+// SelectedText returns the texts of the chosen options for display, separated
+// by commas. They are not the values that a form submits.
 func SelectedText(sel *Element) string {
-	var texts []string
+	var sb strings.Builder
 	for _, opt := range SelectedOptions(sel) {
-		if text := OptionText(opt); text != "" {
-			texts = append(texts, text)
+		text := CleanTextLine(opt, LineOptions{MaxLen: maxSelectedText})
+		if text == "" {
+			continue
+		}
+		if sb.Len() > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(text)
+		if sb.Len() > maxSelectedText {
+			break
 		}
 	}
-	return strings.Join(texts, ", ")
+	return Truncate(sb.String(), maxSelectedText)
 }
 
 // SelectSummary stands in for the options of a <select> in text output, where
-// a list of countries would take more room than the content of the page.
-func SelectSummary(sel *Element) string {
-	count := fmt.Sprintf("%d options", len(Options(sel)))
-	if text := SelectedText(sel); text != "" {
-		return fmt.Sprintf("[select: %s (%s)]", text, count)
+// a list of countries would take more room than the content of the page. It is
+// empty for a <select> without options. ok is false if the summary would hide
+// other content, which then has to be written as it is.
+func SelectSummary(sel *Element) (summary string, ok bool) {
+	if holdsMoreThanOptions(sel) {
+		return "", false
 	}
-	return fmt.Sprintf("[select: %s]", count)
+	options := len(Options(sel))
+	if options == 0 {
+		return "", true
+	}
+	count := fmt.Sprintf("%d options", options)
+	if text := SelectedText(sel); text != "" {
+		return fmt.Sprintf("[select: %s (%s)]", text, count), true
+	}
+	return fmt.Sprintf("[select: %s]", count), true
+}
+
+// inSelectTags are the elements that a <select> is expected to hold.
+var inSelectTags = map[string]bool{
+	"option": true, "optgroup": true, "legend": true, "hr": true,
+	"button": true, "selectedcontent": true, "script": true, "template": true,
+	"span": true, "b": true, "i": true, "em": true, "strong": true, "small": true,
+	"img": true, "svg": true,
+}
+
+// holdsMoreThanOptions reports whether a <select> has elements that do not
+// belong there. If its end tag is missing, the parser puts what follows, often
+// the rest of the page, into the <select> or its last option.
+func holdsMoreThanOptions(n Node) bool {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		el, ok := c.(*Element)
+		if !ok || el.LocalName() == "svg" {
+			continue
+		}
+		if !inSelectTags[el.LocalName()] || holdsMoreThanOptions(el) {
+			return true
+		}
+	}
+	return false
 }

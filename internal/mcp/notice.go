@@ -144,13 +144,13 @@ func hasControls(doc *dom.Document) bool {
 func mainText(doc *dom.Document) string { return visibleText(doc, surroundings...) }
 
 // visibleText returns the text of the page, with single spaces, except for that
-// in elements with one of the names in skip.
+// in form menus and in elements with one of the names in skip.
 func visibleText(doc *dom.Document, skip ...string) string {
 	body := doc.Body()
 	if body == nil {
 		return ""
 	}
-	return dom.CleanTextLine(body, skip...)
+	return dom.CleanTextLine(body, dom.LineOptions{Skip: append([]string{"select"}, skip...)})
 }
 
 func hasModuleScript(doc *dom.Document) bool {

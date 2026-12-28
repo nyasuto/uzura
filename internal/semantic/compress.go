@@ -108,7 +108,7 @@ func mergeAdjacentText(nodes []*SemanticNode) []*SemanticNode {
 
 		if n.Role == "text" && len(result) > 0 && result[len(result)-1].Role == "text" {
 			prev := result[len(result)-1]
-			prev.Name = truncateText(prev.Name+" "+n.Name, maxNameLength)
+			prev.Name = dom.Truncate(prev.Name+" "+n.Name, maxNameLength)
 			continue
 		}
 		result = append(result, n)

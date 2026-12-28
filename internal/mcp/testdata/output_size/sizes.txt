@@ -1,14 +1,14 @@
-tools/list: 6064
+tools/list: 6233
 article.html browse {"format":"text","reload":true}: 2319
-article.html browse {"format":"markdown","reload":true}: 2406
+article.html browse {"format":"markdown","reload":true}: 2399
 article.html semantic_tree {}: 1690
 article.html query {"attribute":"href","selector":"a"}: 2712
 search.html browse {"format":"text","reload":true}: 2189
-search.html browse {"format":"markdown","reload":true}: 6383
+search.html browse {"format":"markdown","reload":true}: 6363
 search.html semantic_tree {}: 4424
 search.html query {"attribute":"href","selector":".result__title a"}: 3109
 form.html browse {"format":"text","reload":true}: 832
-form.html browse {"format":"markdown","reload":true}: 636
+form.html browse {"format":"markdown","reload":true}: 626
 form.html semantic_tree {}: 1275
 form.html query {"attribute":"name","selector":"input, select"}: 18656
 links.html browse {"format":"text","reload":true}: 2429

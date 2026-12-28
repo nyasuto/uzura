@@ -16,7 +16,7 @@ func controlValue(el *dom.Element) string {
 		}
 	case "option":
 		if !el.HasAttribute("value") {
-			return dom.OptionText(el)
+			return strings.Join(strings.Fields(el.TextContent()), " ")
 		}
 	case "select":
 		if selected := dom.SelectedOptions(el); len(selected) > 0 {
