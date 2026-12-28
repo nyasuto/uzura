@@ -56,6 +56,7 @@ func TestSubprocess_ToolsList(t *testing.T) {
 		"query":         false,
 		"interact":      false,
 		"semantic_tree": false,
+		"close_page":    false,
 	}
 	for _, tool := range result.Tools {
 		if _, ok := expectedTools[tool.Name]; ok {

@@ -10,10 +10,9 @@ import (
 
 // EvaluateParams represents the arguments for the evaluate tool.
 type EvaluateParams struct {
-	URL    string `json:"url"`
+	PageRef
 	Script string `json:"script"`
 	Format string `json:"format,omitempty"`
-	JS     bool   `json:"js,omitempty"`
 }
 
 // EvaluateTool returns the tool definition for the evaluate tool.
@@ -24,10 +23,7 @@ func EvaluateTool() Tool {
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
-		"url": {
-			"type": "string",
-			"description": "対象ページのURL"
-		},
+		` + pageProperties + `,
 		"script": {
 			"type": "string",
 			"description": "実行するJavaScript式"
@@ -36,10 +32,9 @@ func EvaluateTool() Tool {
 			"type": "string",
 			"enum": ["result", "markdown"],
 			"description": "出力形式。result=JS実行結果（デフォルト）、markdown=JS実行後のDOMからmarkdown生成"
-		},
-		` + jsProperty + `
+		}
 	},
-	"required": ["url", "script"]
+	"required": ["script"]
 }`),
 	}
 }
@@ -56,8 +51,8 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if params.URL == "" {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: "url is required"}
+	if err := params.validate(); err != nil {
+		return nil, err
 	}
 	if params.Script == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "script is required"}
@@ -66,37 +61,30 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	key := pageKey{url: params.URL, js: params.JS}
-	p, err := session.GetOrNavigate(ctx, key)
+	p, err := session.Open(ctx, params.PageRef)
 	if err != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
-			IsError: true,
-		}, nil
+		return errorResult("error: %s", err), nil
 	}
 
+	doc := p.Document()
 	val, navigated, evalErr := p.Evaluate(ctx, params.Script)
+	if p.Document() != doc {
+		session.Moved(p)
+	}
 	if evalErr != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("js error: %s", evalErr)}},
-			IsError: true,
-		}, nil
+		return errorResult("js error: %s", evalErr), nil
 	}
 
-	notice := openNotice(key, p)
+	notice := openNotice(params.PageRef, p)
 	if navigated {
-		session.Moved(key, p)
-		notice = describeNavigation(key, p)
+		notice = describeNavigation(params.PageRef, p)
 	}
 
 	// If markdown format requested, regenerate markdown from the post-JS DOM
 	if params.Format == "markdown" {
-		doc := p.Document()
+		doc = p.Document()
 		if doc == nil {
-			return &ToolCallResult{
-				Content: []ToolContent{{Type: "text", Text: "error: no document after evaluation"}},
-				IsError: true,
-			}, nil
+			return errorResult("error: no document after evaluation"), nil
 		}
 		md := markdown.RenderWithFallback(doc, p.URL())
 		return contentResult(notice, md), nil

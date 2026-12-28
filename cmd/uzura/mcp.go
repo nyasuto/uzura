@@ -24,6 +24,7 @@ func runMCP() error {
 	mcp.RegisterQueryTool(srv)
 	mcp.RegisterInteractTool(srv)
 	mcp.RegisterSemanticTreeTool(srv)
+	mcp.RegisterClosePageTool(srv)
 
 	tr := mcp.NewTransport(os.Stdin, os.Stdout, os.Stderr)
 	tr.Log("uzura mcp server starting (log-level=%s)", *logLevel)

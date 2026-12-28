@@ -180,10 +180,9 @@ func TestBrowseToolDefinition(t *testing.T) {
 		t.Errorf("format default = %v, want text", fmtProp["default"])
 	}
 
-	// Check required.
-	reqArr := schema["required"].([]any)
-	if len(reqArr) != 1 || reqArr[0] != "url" {
-		t.Errorf("required = %v, want [url]", reqArr)
+	// Either url or page_id will do, so neither is required.
+	if req, ok := schema["required"]; ok {
+		t.Errorf("required = %v, want none", req)
 	}
 }
 

@@ -18,10 +18,9 @@ const defaultMaxLength = 100 * 1024
 
 // BrowseParams represents the arguments for the browse tool.
 type BrowseParams struct {
-	URL       string `json:"url"`
+	PageRef
 	Format    string `json:"format,omitempty"`
 	MaxLength int    `json:"max_length,omitempty"`
-	JS        bool   `json:"js,omitempty"`
 	Reload    bool   `json:"reload,omitempty"`
 }
 
@@ -37,8 +36,8 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if params.URL == "" {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: "url is required"}
+	if err := params.validate(); err != nil {
+		return nil, err
 	}
 	if params.Format == "" {
 		params.Format = "text"
@@ -47,26 +46,14 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	key := pageKey{url: params.URL, js: params.JS}
-	cached := !params.Reload && session.GetCached(key) != nil
-	open := session.GetOrNavigate
-	if params.Reload {
-		open = session.Reload
-	}
-	p, err := open(ctx, key)
+	p, cached, err := session.Browse(ctx, params.PageRef, params.Reload)
 	if err != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
-			IsError: true,
-		}, nil
+		return errorResult("error: %s", err), nil
 	}
 
 	doc := p.Document()
 	if doc == nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: "error: no document loaded"}},
-			IsError: true,
-		}, nil
+		return errorResult("error: no document loaded"), nil
 	}
 
 	var output string
@@ -90,12 +77,17 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		output = output[:maxLen] + "\n\n[truncated]"
 	}
 
-	notice := openNotice(key, p)
-	if cached {
-		age := time.Since(p.LoadedAt()).Round(time.Second)
-		notice = strings.TrimSuffix(fmt.Sprintf("cached: loaded %s ago\n%s", age, notice), "\n")
+	var notice []string
+	if params.PageID == "" {
+		notice = append(notice, "page_id: "+p.id)
 	}
-	return contentResult(notice, output), nil
+	if cached {
+		notice = append(notice, fmt.Sprintf("cached: loaded %s ago", time.Since(p.LoadedAt()).Round(time.Second)))
+	}
+	if s := openNotice(params.PageRef, p); s != "" {
+		notice = append(notice, s)
+	}
+	return contentResult(strings.Join(notice, "\n"), output), nil
 }
 
 func serializeDocJSON(doc *dom.Document) string {

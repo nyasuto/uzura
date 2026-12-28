@@ -101,28 +101,27 @@ func (r *ToolRegistry) Call(name string, arguments json.RawMessage) (*ToolCallRe
 	return handler(arguments)
 }
 
-// jsProperty is the input that every tool takes to choose between the static
-// page and the page with its scripts running.
-const jsProperty = `"js": {
-			"type": "boolean",
-			"default": false,
-			"description": "ページ内の script と onclick などを実行する。既定の false で内容が足りないときだけ true にする。true と false は別のページとして保持するので、続きの操作でも同じ値を渡す"
-		}`
+// lifetimeDescription tells when pages are closed without close_page.
+var lifetimeDescription = fmt.Sprintf("%d分使わないページと、%d件を超えた分の古いページは自動で閉じる。", int(pageIdleTimeout.Minutes()), maxPages)
 
 // noticeDescription explains the item that openNotice adds to a result.
-const noticeDescription = "普段と違うときは、本文の前に別の項目で知らせる: status（200以外）、redirected（転送先。続きの操作には元のURLを渡す）、blocked（ボット対策に止められた）、needs js（scriptがないと内容がない）"
+const noticeDescription = "普段と違うときは、本文の前に別の項目で知らせる: status（200以外）、redirected（転送先。url で続けるときは元のURLを渡す）、blocked（ボット対策に止められた）、needs js（scriptがないと内容がない）"
 
 // BrowseTool returns the tool definition for the browse tool.
 func BrowseTool() Tool {
 	return Tool{
 		Name:        "browse",
-		Description: "URLを開いてページのコンテンツを取得する。同じURLを再び開くと、保持している内容を返し、cached に取得からの経過時間を付ける。" + noticeDescription,
+		Description: "URLを開いてページのコンテンツを取得し、page_id を返す。続きの操作に page_id を渡すと、入力途中の値を保ち、移動しても Cookie を引き継ぐ。" + lifetimeDescription + "同じURLを再び開くと、保持している内容を返し、cached に取得からの経過時間を付ける。" + noticeDescription,
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
 		"url": {
 			"type": "string",
-			"description": "取得するURL"
+			"description": "取得するURL。page_id を渡さないときは必須"
+		},
+		"page_id": {
+			"type": "string",
+			"description": "続きを読むページのID。url も渡すと、Cookie を引き継いだまま、そのページで url へ移動する"
 		},
 		"format": {
 			"type": "string",
@@ -140,8 +139,7 @@ func BrowseTool() Tool {
 			"description": "保持している内容を使わず、取り直す。結果に cached と付き、最新の内容が必要なときに true にする。Cookie は残り、入力途中の値は消える"
 		},
 		` + jsProperty + `
-	},
-	"required": ["url"]
+	}
 }`),
 	}
 }
