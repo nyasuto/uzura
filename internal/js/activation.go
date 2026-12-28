@@ -25,6 +25,7 @@ var (
 // and checkboxes do what they normally do. If that leads to another page, the
 // request is available from TakeNavigation.
 func (vm *VM) Click(ctx context.Context, el *dom.Element) error {
+	defer vm.beginUserAction()()
 	return vm.act(ctx, func(b *docBinder) error {
 		if isDisabled(el) {
 			return ErrDisabled
@@ -58,6 +59,7 @@ func (vm *VM) Fill(ctx context.Context, el *dom.Element, value string) error {
 
 // Submit submits the form that el is, or belongs to, like pressing Enter.
 func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
+	defer vm.beginUserAction()()
 	return vm.act(ctx, func(b *docBinder) error {
 		form := el
 		if el.LocalName() != "form" {
@@ -79,6 +81,13 @@ func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
 		b.requestSubmit(form, nil)
 		return nil
 	})
+}
+
+// beginUserAction marks the navigations requested until the returned function
+// is called as wanted by the caller. Timers that run later do not count.
+func (vm *VM) beginUserAction() (end func()) {
+	vm.userAction = true
+	return func() { vm.userAction = false }
 }
 
 func (vm *VM) act(ctx context.Context, fn func(*docBinder) error) error {

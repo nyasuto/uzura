@@ -16,7 +16,8 @@ import (
 // It performs: fetch → decode → parse → DOM construction. With EnableScripts it
 // then runs the scripts and follows any navigation they asked for.
 func (p *Page) Navigate(ctx context.Context, url string) error {
-	return p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
+	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
+	return err
 }
 
 // load fetches one document and makes it the current one. initiator is the URL
@@ -92,7 +93,7 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 		}
 	}
 
-	resp, err := p.send(ctx, nav, fetchURL, headerOverrides)
+	resp, private, err := p.send(ctx, nav, fetchURL, headerOverrides)
 	if err != nil {
 		p.emitFailed(reqID, url, now(), err.Error())
 		return nil, fmt.Errorf("navigate %s: %w", url, err)
@@ -180,7 +181,7 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 	})
 
 	return p.install(ctx, &document{
-		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType,
+		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType, private: private,
 	})
 }
 

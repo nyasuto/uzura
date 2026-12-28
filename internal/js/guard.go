@@ -50,6 +50,7 @@ func (vm *VM) stopped() bool {
 
 // EvalContext is Eval with a limit: the script is interrupted when ctx is done.
 func (vm *VM) EvalContext(ctx context.Context, src string) (result interface{}, err error) {
+	defer vm.beginUserAction()()
 	err = vm.guard(ctx, func() error {
 		var evalErr error
 		result, evalErr = vm.Eval(src)

@@ -12,11 +12,10 @@
 
 進める順:
 
-1. `js` を指定したとき、ページの script が起こした LAN 宛ての通信を既定で止める。呼び出し側が指定した URL と、`interact` によるクリックや送信は止めない
-2. ページを読めないとき、その理由を返す
-3. `page_id`（[#33](https://github.com/nyasuto/uzura/issues/33)）
-4. 出力の削減（[#34](https://github.com/nyasuto/uzura/issues/34)、[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
-5. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
+1. ページを読めないとき、その理由を返す
+2. `page_id`（[#33](https://github.com/nyasuto/uzura/issues/33)）
+3. 出力の削減（[#34](https://github.com/nyasuto/uzura/issues/34)、[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
+4. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
 
 #32 の Web API の追加は、これらより後にする。
 

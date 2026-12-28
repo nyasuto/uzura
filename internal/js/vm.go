@@ -29,6 +29,7 @@ type VM struct {
 	binder     *docBinder      // set by BindDocument
 	pageURL    *url.URL        // URL of the bound document
 	pendingNav *Navigation     // navigation requested by the page
+	userAction bool            // an action of the caller is being handled
 }
 
 // Option configures a VM.
