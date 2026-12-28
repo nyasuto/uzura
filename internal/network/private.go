@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http/httptrace"
 	"net/netip"
 	"sync/atomic"
@@ -19,7 +20,8 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 for local use
+	netip.MustParsePrefix("168.63.129.16/32"), // host services of Azure
+	netip.MustParsePrefix("64:ff9b:1::/48"),   // NAT64 for local use
 	netip.MustParsePrefix("fec0::/10"),
 }
 
@@ -37,6 +39,37 @@ func IsPrivateAddr(addr netip.Addr) bool {
 	}
 	for _, p := range nonPublicPrefixes {
 		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLocalAddr reports whether addr belongs to this machine or, with IPv6, to a
+// device next to it. Those can have public addresses, which IsPrivateAddr does
+// not recognize: IPv6 gives one to every device at home, and some servers have
+// a public IPv4 address of their own.
+func isLocalAddr(addr netip.Addr) bool {
+	// If the system does not tell, the address ranges are all there is to go by.
+	own, _ := net.InterfaceAddrs()
+	return nextTo(addr, own)
+}
+
+// nextTo reports whether addr is one of own or in the same IPv6 subnet. It
+// ignores IPv4 subnets, because the public ones of hosting companies are shared
+// by strangers, and pages from a private address are exempt from restrictions.
+func nextTo(addr netip.Addr, own []net.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	for _, o := range own {
+		p, err := netip.ParsePrefix(o.String())
+		if err != nil {
+			continue
+		}
+		bits := 32
+		if p.Addr().Is6() {
+			bits = 64
+		}
+		if subnet, err := p.Addr().Prefix(bits); err == nil && subnet.Contains(addr) {
 			return true
 		}
 	}

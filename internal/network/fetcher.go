@@ -51,7 +51,8 @@ type FetcherOptions struct {
 	// ignored and this jar is used directly.
 	CookieJar CookieJar
 	// IsPrivate decides which addresses the page scripts of public pages must
-	// not reach. The default is IsPrivateAddr.
+	// not reach. The default is IsPrivateAddr and the addresses of this machine
+	// and its IPv6 neighbors.
 	IsPrivate func(netip.AddrPort) bool
 }
 
@@ -68,7 +69,10 @@ type Fetcher struct {
 }
 
 // newTransport creates a transport with its own connections. control, if not
-// nil, can reject an address before it is connected to.
+// nil, can reject an address before it is connected to. No proxy is used, not
+// even one from the environment: control and TraceServer would see the address
+// of the proxy instead of the server's, which would lift the restrictions of
+// PublicOnly.
 func newTransport(control func(network, address string, c syscall.RawConn) error) *http.Transport {
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -126,11 +130,12 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	client := &http.Client{
 		Transport: newTransport(nil),
 		Timeout:   timeout,
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Count per request chain: the client outlives a single navigation.
 			if len(via) > MaxRedirects {
 				return fmt.Errorf("%w: stopped after %d", uzerr.ErrTooManyRedirects, MaxRedirects)
 			}
+			updateSiteHeaders(req, via[len(via)-1])
 			return nil
 		},
 	}
@@ -147,7 +152,7 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		obeyRobots = opts.ObeyRobots
 	}
 
-	isPrivate := func(ap netip.AddrPort) bool { return IsPrivateAddr(ap.Addr()) }
+	isPrivate := func(ap netip.AddrPort) bool { return IsPrivateAddr(ap.Addr()) || isLocalAddr(ap.Addr()) }
 	if opts != nil && opts.IsPrivate != nil {
 		isPrivate = opts.IsPrivate
 	}
@@ -231,13 +236,18 @@ func (f *Fetcher) doRequest(ctx context.Context, method, url string, body io.Rea
 	req.Header.Set("Sec-Fetch-User", "?1")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
 	req.Header.Set("Connection", "keep-alive")
-	for k, vals := range extraHeaders {
+	setHeaders(req, extraHeaders)
+
+	return f.client.Do(req)
+}
+
+// setHeaders adds h to the headers of req, replacing those with the same name.
+func setHeaders(req *http.Request, h http.Header) {
+	for k, vals := range h {
 		for _, v := range vals {
 			req.Header.Set(k, v)
 		}
 	}
-
-	return f.client.Do(req)
 }
 
 // isRetryable returns true for transient network errors worth retrying.

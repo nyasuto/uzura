@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -36,6 +37,12 @@ func TestIsPrivateAddr(t *testing.T) {
 		{"::ffff:192.168.1.1", true},
 		{"64:ff9b::c0a8:101", true}, // 192.168.1.1 through NAT64
 		{"2002:c0a8:101::1", true},  // 192.168.1.1 through 6to4
+		{"192.0.0.1", true},
+		{"198.18.0.1", true},
+		{"240.0.0.1", true},
+		{"168.63.129.16", true}, // Azure
+		{"64:ff9b:1::1", true},
+		{"fec0::1", true},
 		{"8.8.8.8", false},
 		{"172.32.0.1", false},
 		{"100.128.0.1", false},
@@ -46,6 +53,40 @@ func TestIsPrivateAddr(t *testing.T) {
 		if got := IsPrivateAddr(netip.MustParseAddr(tt.addr)); got != tt.want {
 			t.Errorf("IsPrivateAddr(%s) = %v, want %v", tt.addr, got, tt.want)
 		}
+	}
+}
+
+func TestNextTo(t *testing.T) {
+	var own []net.Addr
+	for _, cidr := range []string{"127.0.0.1/8", "203.0.113.7/24", "2001:db8:1:2::7/128", "fe80::1/64"} {
+		ip, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own = append(own, &net.IPNet{IP: ip, Mask: n.Mask})
+	}
+	tests := []struct {
+		addr string
+		want bool
+	}{
+		{"203.0.113.7", true},
+		{"::ffff:203.0.113.7", true},
+		{"203.0.113.8", false}, // a stranger at the same hosting company
+		{"2001:db8:1:2::7", true},
+		{"2001:db8:1:2:aaaa::1", true}, // another device at home
+		{"2001:db8:1:3::7", false},
+		{"8.8.8.8", false},
+	}
+	for _, tt := range tests {
+		if got := nextTo(netip.MustParseAddr(tt.addr), own); got != tt.want {
+			t.Errorf("nextTo(%s) = %v, want %v", tt.addr, got, tt.want)
+		}
+	}
+}
+
+func TestTransportUsesNoProxy(t *testing.T) {
+	if newTransport(nil).Proxy != nil {
+		t.Error("private addresses cannot be told apart behind a proxy, see newTransport")
 	}
 }
 

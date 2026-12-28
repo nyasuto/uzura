@@ -6,18 +6,15 @@ import (
 	"github.com/nyasuto/uzura/internal/dom"
 )
 
-// sendResourceHintsBg fires background requests for favicon.ico and
-// pre-extracted sub-resource URLs (CSS/JS). Resource URLs must be extracted
-// before calling this method to avoid racing with JS DOM mutations.
-func (p *Page) sendResourceHintsBg(pageURL string, resourceURLs []string) {
-	// Use a detached context so hints are not tied to the navigation context.
-	ctx := context.Background()
-
-	p.fetcher.FetchFavicon(ctx, pageURL)
-
-	if len(resourceURLs) > 0 {
-		p.fetcher.FetchResourceHints(ctx, pageURL, resourceURLs)
-	}
+// sendResourceHints requests favicon.ico and pre-extracted sub-resource URLs
+// (CSS/JS) of d. Resource URLs must be extracted before calling this method to
+// avoid racing with JS DOM mutations. ctx is that of the page, not of the
+// navigation: hints go on after the load but end when the page is closed.
+func (p *Page) sendResourceHints(ctx context.Context, d *document, resourceURLs []string) {
+	// The page chose these URLs, whether or not its scripts run.
+	fetcher := p.pageFetcher(d.private)
+	fetcher.FetchFavicon(ctx, d.url)
+	fetcher.FetchResourceHints(ctx, d.url, resourceURLs)
 }
 
 // extractResourceURLs collects CSS and JS URLs from <link rel="stylesheet"> and
