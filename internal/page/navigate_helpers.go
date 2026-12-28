@@ -16,7 +16,7 @@ import (
 // It performs: fetch → decode → parse → DOM construction. With EnableScripts it
 // then runs the scripts and follows any navigation they asked for.
 func (p *Page) Navigate(ctx context.Context, url string) error {
-	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
+	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url, ByCaller: true}, "")
 	return err
 }
 

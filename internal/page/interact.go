@@ -58,6 +58,10 @@ func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*j
 			return timerErr
 		}
 		nav = vm.TakeNavigation()
+		if nav != nil && !p.enableScripts {
+			// Only code of the caller runs here, so even a timer is theirs.
+			nav.ByCaller = true
+		}
 		return nil
 	})
 	return nav, err

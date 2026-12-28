@@ -50,8 +50,8 @@ type FetcherOptions struct {
 	// CookieJar provides an external cookie jar. When set, EnableCookies is
 	// ignored and this jar is used directly.
 	CookieJar CookieJar
-	// IsPrivate decides which addresses the page scripts of public pages must
-	// not reach. The default is IsPrivateAddr.
+	// IsPrivate replaces the rule for which addresses count as private, see
+	// Fetcher.isPrivate. It is meant for tests.
 	IsPrivate func(netip.AddrPort) bool
 }
 
@@ -61,14 +61,19 @@ type Fetcher struct {
 	userAgent  string
 	obeyRobots bool
 	robots     robotsCache
-	isPrivate  func(netip.AddrPort) bool
+	ownAddrs   func() ([]net.Addr, error) // the addresses of this machine
+
+	isPrivateOverride func(netip.AddrPort) bool // see FetcherOptions.IsPrivate
 
 	publicOnce sync.Once
 	public     *Fetcher // see PublicOnly
 }
 
 // newTransport creates a transport with its own connections. control, if not
-// nil, can reject an address before it is connected to.
+// nil, can reject an address before it is connected to. No proxy is used, not
+// even one from the environment: control and TraceServer would see the address
+// of the proxy instead of the server's, which would lift the restrictions of
+// PublicOnly.
 func newTransport(control func(network, address string, c syscall.RawConn) error) *http.Transport {
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -126,11 +131,12 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	client := &http.Client{
 		Transport: newTransport(nil),
 		Timeout:   timeout,
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Count per request chain: the client outlives a single navigation.
 			if len(via) > MaxRedirects {
 				return fmt.Errorf("%w: stopped after %d", uzerr.ErrTooManyRedirects, MaxRedirects)
 			}
+			updateSiteHeaders(req, via[len(via)-1])
 			return nil
 		},
 	}
@@ -147,8 +153,8 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		obeyRobots = opts.ObeyRobots
 	}
 
-	isPrivate := func(ap netip.AddrPort) bool { return IsPrivateAddr(ap.Addr()) }
-	if opts != nil && opts.IsPrivate != nil {
+	var isPrivate func(netip.AddrPort) bool
+	if opts != nil {
 		isPrivate = opts.IsPrivate
 	}
 
@@ -157,7 +163,9 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		userAgent:  ua,
 		obeyRobots: obeyRobots,
 		robots:     robotsCache{rules: make(map[string]*robotsRules)},
-		isPrivate:  isPrivate,
+		ownAddrs:   net.InterfaceAddrs,
+
+		isPrivateOverride: isPrivate,
 	}
 }
 
@@ -231,13 +239,18 @@ func (f *Fetcher) doRequest(ctx context.Context, method, url string, body io.Rea
 	req.Header.Set("Sec-Fetch-User", "?1")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
 	req.Header.Set("Connection", "keep-alive")
-	for k, vals := range extraHeaders {
+	setHeaders(req, extraHeaders)
+
+	return f.client.Do(req)
+}
+
+// setHeaders adds h to the headers of req, replacing those with the same name.
+func setHeaders(req *http.Request, h http.Header) {
+	for k, vals := range h {
 		for _, v := range vals {
 			req.Header.Set(k, v)
 		}
 	}
-
-	return f.client.Do(req)
 }
 
 // isRetryable returns true for transient network errors worth retrying.

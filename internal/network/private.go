@@ -3,8 +3,10 @@ package network
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http/httptrace"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"syscall"
 
@@ -19,7 +21,8 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 for local use
+	netip.MustParsePrefix("168.63.129.16/32"), // host services of Azure
+	netip.MustParsePrefix("64:ff9b:1::/48"),   // NAT64 for local use
 	netip.MustParsePrefix("fec0::/10"),
 }
 
@@ -28,10 +31,31 @@ var (
 	sixToFourNet = netip.MustParsePrefix("2002::/16")
 )
 
-// IsPrivateAddr reports whether addr is not on the public internet: this
-// machine, the local network, or the metadata service of a cloud provider.
-func IsPrivateAddr(addr netip.Addr) bool {
-	addr = embeddedIPv4(addr.Unmap().WithZone(""))
+// isPrivate reports whether ap is off the public internet: in a private address
+// range, or a public address of this machine, which a page knows as the one its
+// visitor came from. It answers both what public pages may not reach on their
+// own and which pages may reach everything, so a wider rule, such as one for the
+// whole subnet, would also trust the pages of strangers at a hosting company.
+func (f *Fetcher) isPrivate(ap netip.AddrPort) bool {
+	if f.isPrivateOverride != nil {
+		return f.isPrivateOverride(ap)
+	}
+	addr := ap.Addr().Unmap().WithZone("")
+	if inPrivateRange(addr) {
+		return true
+	}
+	// If the system does not tell, the ranges are all there is to go by.
+	own, _ := f.ownAddrs()
+	return slices.ContainsFunc(own, func(a net.Addr) bool {
+		p, err := netip.ParsePrefix(a.String())
+		return err == nil && (p.Addr() == addr || p.Addr() == embeddedIPv4(addr))
+	})
+}
+
+// inPrivateRange reports whether addr is in a range for this machine, the local
+// network, or the metadata service of a cloud provider.
+func inPrivateRange(addr netip.Addr) bool {
+	addr = embeddedIPv4(addr)
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return true
 	}
@@ -84,7 +108,9 @@ func (f *Fetcher) PublicOnly() *Fetcher {
 			userAgent:  f.userAgent,
 			obeyRobots: f.obeyRobots,
 			robots:     robotsCache{rules: make(map[string]*robotsRules)},
-			isPrivate:  f.isPrivate,
+			ownAddrs:   f.ownAddrs,
+
+			isPrivateOverride: f.isPrivateOverride,
 		}
 	})
 	return f.public
