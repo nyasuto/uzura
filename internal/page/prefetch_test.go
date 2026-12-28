@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -48,16 +49,22 @@ func scriptServer(t *testing.T, html string, scripts map[string]string, gate fun
 // Every script is answered only once all of them were requested, and the first
 // one last, so this fails if they are fetched one by one or run as they arrive.
 func TestScriptsLoadInParallelAndRunInOrder(t *testing.T) {
-	var all sync.WaitGroup
-	all.Add(4)
+	var missing atomic.Int32
+	missing.Store(4)
+	all := make(chan struct{})
 	url, _ := scriptServer(t, `<p id="m"></p><script>var log = "";</script>
 		<script src="/late.js" defer></script><script src="/a.js"></script><script>log += "i";</script>
 		<script src="/b.js"></script><script src="/c.js"></script>
 		<script defer>document.getElementById("m").textContent = log;</script>`,
 		map[string]string{"/a.js": `log += "a";`, "/b.js": `log += "b";`, "/c.js": `log += "c";`, "/late.js": `log += "d";`},
 		func(r *http.Request) {
-			all.Done()
-			all.Wait()
+			if missing.Add(-1) == 0 {
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-r.Context().Done(): // the page gave up on the script
+			}
 			if r.URL.Path == "/a.js" {
 				time.Sleep(30 * time.Millisecond)
 			}

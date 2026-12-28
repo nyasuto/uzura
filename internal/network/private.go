@@ -102,12 +102,11 @@ func ssrfDialControl(isPrivate func(netip.AddrPort) bool) func(network, address 
 func (f *Fetcher) PublicOnly() *Fetcher {
 	f.publicOnce.Do(func() {
 		client := *f.client
-		client.Transport = newTransport(ssrfDialControl(f.isPrivate))
+		client.Transport = f.transport(ssrfDialControl(f.isPrivate))
 		f.public = &Fetcher{
 			client:     &client,
 			userAgent:  f.userAgent,
 			obeyRobots: f.obeyRobots,
-			robots:     robotsCache{rules: make(map[string]*robotsRules)},
 			ownAddrs:   f.ownAddrs,
 
 			isPrivateOverride: f.isPrivateOverride,

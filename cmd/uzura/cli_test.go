@@ -60,6 +60,31 @@ func TestFetchScripts(t *testing.T) {
 	}
 }
 
+func TestFetchObeysRobots(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			fmt.Fprint(w, "User-agent: *\nDisallow: /secret\n")
+			return
+		}
+		fmt.Fprint(w, "<p>text</p>")
+	}))
+	defer srv.Close()
+	tests := []struct {
+		args    []string
+		blocked bool
+	}{
+		{[]string{srv.URL + "/secret"}, false},
+		{[]string{"--obey-robots", srv.URL + "/public"}, false},
+		{[]string{"--obey-robots", srv.URL + "/secret"}, true},
+	}
+	for _, tt := range tests {
+		out, err := uzura(append([]string{"fetch"}, tt.args...)...).CombinedOutput()
+		if (err != nil) != tt.blocked || strings.Contains(string(out), "blocked by robots.txt") != tt.blocked {
+			t.Errorf("%v: err = %v, output = %q, want blocked: %v", tt.args, err, out, tt.blocked)
+		}
+	}
+}
+
 // The CDP server has no authentication, so it must not listen to the network
 // unless asked to.
 func TestServeListensOnLoopback(t *testing.T) {

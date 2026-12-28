@@ -155,6 +155,7 @@ uzura fetch https://example.com
 uzura fetch --format markdown https://example.com
 uzura fetch --format semantic --semantic-depth 5 https://example.com
 uzura fetch --js https://example.com   # ページの script を実行してから出力
+uzura fetch --obey-robots https://example.com   # robots.txt が禁じるページ、転送先、script は取りにいかない（既定では確認しない）
 
 # CDP サーバー起動
 uzura serve --port 9222
