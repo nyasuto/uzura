@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
@@ -29,10 +30,13 @@ var ErrPageClosed = errors.New("page is closed")
 type NetworkEvent struct {
 	Type      NetworkEventType
 	RequestID string
-	URL       string
-	Method    string
-	Headers   http.Header
-	Timestamp float64
+	Resource  ResourceType
+	// The document that the resource is, or that it is a part of.
+	LoaderID, DocumentURL string
+	URL                   string
+	Method                string
+	Headers               http.Header
+	Timestamp             float64
 
 	// Response fields (populated for ResponseReceived, LoadingFinished).
 	StatusCode  int
@@ -51,6 +55,15 @@ type NetworkEvent struct {
 	Base64 bool
 }
 
+// ResourceType is what a request is for, in the words of CDP.
+type ResourceType string
+
+// The resources whose requests are observed and intercepted.
+const (
+	ResourceDocument ResourceType = "Document"
+	ResourceScript   ResourceType = "Script"
+)
+
 // NetworkEventType identifies the kind of network event.
 type NetworkEventType int
 
@@ -65,7 +78,8 @@ const (
 	NetworkLoadingFailed
 )
 
-// NetworkObserver is called for each network event during navigation.
+// NetworkObserver is called for each network event during navigation. Scripts
+// are fetched in parallel, so it must be safe for concurrent use.
 type NetworkObserver func(evt NetworkEvent)
 
 // CloseObserver is called when a page is closed.
@@ -95,7 +109,6 @@ type Page struct {
 	enableScripts      bool
 	private            bool       // the document came from a private address
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
-	vmMu               sync.Mutex // held while Run uses the VM
 	loaderID           string
 }
 
@@ -241,12 +254,12 @@ func (p *Page) SetConsoleObserver(obs js.ConsoleCallback) {
 	p.consoleObserver = obs
 }
 
-func (p *Page) emitConsole(method string, args []interface{}) {
+func (p *Page) emitConsole(vm *js.VM, method string, args []goja.Value) {
 	p.mu.Lock()
 	obs := p.consoleObserver
 	p.mu.Unlock()
 	if obs != nil {
-		obs(method, args)
+		obs(vm, method, args)
 	}
 }
 

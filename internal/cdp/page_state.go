@@ -28,11 +28,12 @@ func newPageState(p *page.Page) *pageState {
 	return &pageState{page: p, objects: NewObjectStore()}
 }
 
-// withVM gives fn the VM of the page. Use it for everything that touches
-// script values: that can run code of the page, which may throw or never end.
+// withVM gives fn exclusive use of the VM of the page and its document. Use it
+// for everything that touches nodes or script values: scripts change them, and
+// looking at a value can run code of the page, which may throw or never end.
 func (s *pageState) withVM(ctx context.Context, fn func(*js.VM) error) error {
 	return s.page.WithVM(func(vm *js.VM) error {
-		return vm.Guard(ctx, func() error { return fn(vm) })
+		return vm.GuardPage(ctx, func() error { return fn(vm) })
 	})
 }
 
@@ -60,12 +61,9 @@ func (s *pageState) loaderID() string {
 }
 
 func (s *pageState) frame() map[string]interface{} {
-	url, title := s.page.URL(), ""
+	url := s.page.URL()
 	if url == "" {
 		url = "about:blank"
-	}
-	if doc := s.page.Document(); doc != nil {
-		title = doc.Title()
 	}
 	return map[string]interface{}{
 		"id":             frameID,
@@ -73,7 +71,6 @@ func (s *pageState) frame() map[string]interface{} {
 		"url":            url,
 		"securityOrigin": url,
 		"mimeType":       "text/html",
-		"name":           title,
 	}
 }
 

@@ -2,29 +2,15 @@ package cdp
 
 import (
 	"encoding/json"
-	"sync/atomic"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/nyasuto/uzura/internal/js"
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 // RuntimeDomain handles CDP Runtime domain methods.
 type RuntimeDomain struct {
 	*pageState
-	session atomic.Pointer[Session] // set on enable for async events
-}
-
-// NewRuntimeDomain creates a RuntimeDomain wrapping the given page.
-// If p is nil, call SetPage before use.
-func NewRuntimeDomain(p *page.Page) *RuntimeDomain {
-	return &RuntimeDomain{pageState: newPageState(p)}
-}
-
-// SetPage sets the page for this domain. Used when the page must be created
-// after the domain (e.g. to wire up ConsoleCallback).
-func (d *RuntimeDomain) SetPage(p *page.Page) {
-	d.page = p
 }
 
 // Register adds Runtime domain handlers to the registry.
@@ -36,27 +22,24 @@ func (d *RuntimeDomain) Register(r HandlerRegistry) {
 }
 
 func (d *RuntimeDomain) enable(sess *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
-	d.session.Store(sess)
+	d.page.SetConsoleObserver(func(vm *js.VM, method string, args []goja.Value) {
+		d.sendConsoleCall(sess, vm, method, args)
+	})
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
 }
 
-// ConsoleCallback returns a js.ConsoleCallback that emits Runtime.consoleAPICalled events.
-func (d *RuntimeDomain) ConsoleCallback() js.ConsoleCallback {
-	return func(method string, args []interface{}) {
-		sess := d.session.Load()
-		if sess == nil {
-			return
-		}
-		remoteArgs := d.objects.SerializeForConsole(args)
-		evt := map[string]interface{}{
-			"type":               method,
-			"args":               remoteArgs,
-			"executionContextId": mainContextID,
-			"timestamp":          float64(time.Now().UnixMilli()) / 1000.0,
-		}
-		_ = sess.SendEvent("Runtime.consoleAPICalled", evt)
+func (d *RuntimeDomain) sendConsoleCall(sess *Session, vm *js.VM, method string, args []goja.Value) {
+	remoteArgs := make([]RemoteObject, len(args))
+	for i, arg := range args {
+		remoteArgs[i] = d.objects.Reference(vm, arg)
 	}
+	_ = sess.SendEvent("Runtime.consoleAPICalled", map[string]interface{}{
+		"type":               method,
+		"args":               remoteArgs,
+		"executionContextId": mainContextID,
+		"timestamp":          float64(time.Now().UnixMilli()) / 1000.0,
+	})
 }
 
 func (d *RuntimeDomain) buildExceptionDetails(errMsg string) map[string]interface{} {

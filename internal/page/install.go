@@ -28,7 +28,8 @@ const (
 	maxClientRedirects = 10
 )
 
-// document is a fetched response that is about to become the current page.
+// document is a fetched response: one that is about to become the current page,
+// or a script of it.
 type document struct {
 	loaderID string // ID of the request that fetched it
 	body     []byte
@@ -196,16 +197,36 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 // fetchScript downloads an external script. A request interceptor can block,
 // redirect or replace it, like any other request.
 func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (string, error) {
-	headers := network.SiteHeaders(scriptURL, d.url)
-	fetcher := p.pageFetcher(d.private)
-
-	result, err := p.interceptScript(ctx, scriptURL)
+	reqID := newRequestID()
+	script, err := p.observed(NetworkEvent{
+		RequestID: reqID,
+		Resource:  ResourceScript,
+		LoaderID:  d.loaderID, DocumentURL: d.url,
+		URL:    scriptURL,
+		Method: http.MethodGet,
+	}, func() (*document, error) { return p.requestScript(ctx, reqID, scriptURL, d) })
 	if err != nil {
 		return "", fmt.Errorf("script %s: %w", scriptURL, err)
 	}
+	if script.status < 200 || script.status > 299 {
+		return "", fmt.Errorf("script %s: HTTP %d", scriptURL, script.status)
+	}
+	return string(script.body), nil
+}
+
+// requestScript gets a script of d from the network or from the request
+// interceptor. Its caller reports the outcome, see observed.
+func (p *Page) requestScript(ctx context.Context, reqID, scriptURL string, d *document) (*document, error) {
+	headers := network.SiteHeaders(scriptURL, d.url)
+	fetcher := p.pageFetcher(d.private)
+
+	result, err := p.interceptScript(ctx, reqID, scriptURL)
+	if err != nil {
+		return nil, err
+	}
 	switch result.Action {
 	case InterceptFulfill:
-		return string(result.ResponseBody), nil
+		return fulfilledDocument(reqID, scriptURL, result, d.private), nil
 	case InterceptContinue:
 		if result.URL != "" && result.URL != scriptURL {
 			scriptURL = result.URL
@@ -215,7 +236,17 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (
 			headers[k] = v
 		}
 	}
-	return fetcher.FetchScript(ctx, scriptURL, headers)
+	resp, src, err := fetcher.FetchScript(ctx, scriptURL, headers)
+	if err != nil {
+		return nil, err
+	}
+	return &document{
+		body:        src,
+		responseURL: resp.Request.URL.String(),
+		headers:     resp.Header,
+		status:      resp.StatusCode,
+		mimeType:    mimeFromHeader(resp.Header),
+	}, nil
 }
 
 // pageFetcher returns the fetcher for what a page requests on its own: with
@@ -231,14 +262,15 @@ func (p *Page) pageFetcher(private bool) *network.Fetcher {
 
 // interceptScript asks the interceptor about a script. Scripts are fetched in
 // parallel, but an interceptor only ever has to handle one request at a time.
-func (p *Page) interceptScript(ctx context.Context, scriptURL string) (*InterceptResult, error) {
+func (p *Page) interceptScript(ctx context.Context, reqID, scriptURL string) (*InterceptResult, error) {
 	p.scriptInterceptMu.Lock()
 	defer p.scriptInterceptMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return p.intercept(ctx, InterceptedRequest{
-		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
+		RequestID: reqID,
+		Resource:  ResourceScript,
 		URL:       scriptURL,
 		Method:    http.MethodGet,
 		Stage:     StageRequest,

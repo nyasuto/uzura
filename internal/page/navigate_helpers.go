@@ -39,43 +39,47 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 	ctx, cancel := mergeContexts(ctx, pageCtx)
 	defer cancel()
 
-	reqID := fmt.Sprintf("req-%d", requestCounter.Add(1))
-	p.emit(NetworkEvent{
-		Type:      NetworkRequestWillBeSent,
+	reqID := newRequestID()
+	d, err := p.observed(NetworkEvent{
 		RequestID: reqID,
-		URL:       nav.URL,
-		Method:    nav.Method,
-		Timestamp: now(),
-	})
-	d, err := p.fetchDocument(ctx, reqID, nav, initiator)
+		Resource:  ResourceDocument,
+		LoaderID:  reqID, DocumentURL: nav.URL,
+		URL:    nav.URL,
+		Method: nav.Method,
+	}, func() (*document, error) { return p.fetchDocument(ctx, reqID, nav, initiator) })
 	if err != nil {
-		p.emit(NetworkEvent{
-			Type:      NetworkLoadingFailed,
-			RequestID: reqID,
-			URL:       nav.URL,
-			Timestamp: now(),
-			ErrorText: failureText(err),
-		})
 		return nil, err
 	}
-	p.emit(NetworkEvent{
-		Type:        NetworkResponseReceived,
-		RequestID:   reqID,
-		URL:         d.responseURL,
-		Timestamp:   now(),
-		StatusCode:  d.status,
-		StatusText:  http.StatusText(d.status),
-		MimeType:    d.mimeType,
-		RespHeaders: d.headers,
-	})
-	p.emit(NetworkEvent{
-		Type:              NetworkLoadingFinished,
-		RequestID:         reqID,
-		Timestamp:         now(),
-		EncodedDataLength: int64(len(d.body)),
-		Body:              d.body,
-	})
 	return p.install(ctx, d)
+}
+
+func newRequestID() string { return fmt.Sprintf("req-%d", requestCounter.Add(1)) }
+
+// observed runs fetch and tells the network observer how it goes. Clients that
+// intercept requests wait for these events, so everything that goes through
+// the interceptor has to be fetched in here. req describes the request.
+func (p *Page) observed(req NetworkEvent, fetch func() (*document, error)) (*document, error) {
+	emit := func(eventType NetworkEventType, set func(*NetworkEvent)) {
+		evt := req
+		evt.Type, evt.Timestamp = eventType, now()
+		set(&evt)
+		p.emit(evt)
+	}
+	emit(NetworkRequestWillBeSent, func(*NetworkEvent) {})
+	d, err := fetch()
+	if err != nil {
+		emit(NetworkLoadingFailed, func(evt *NetworkEvent) { evt.ErrorText = failureText(err) })
+		return nil, err
+	}
+	emit(NetworkResponseReceived, func(evt *NetworkEvent) {
+		evt.URL = d.responseURL
+		evt.StatusCode, evt.StatusText = d.status, http.StatusText(d.status)
+		evt.MimeType, evt.RespHeaders = d.mimeType, d.headers
+	})
+	emit(NetworkLoadingFinished, func(evt *NetworkEvent) {
+		evt.Body, evt.EncodedDataLength = d.body, int64(len(d.body))
+	})
+	return d, nil
 }
 
 // blockedError is the failure of a request that an interceptor rejected.
@@ -94,13 +98,14 @@ func failureText(err error) string {
 }
 
 // fetchDocument gets the document for nav from the network or from the request
-// interceptor. It emits no events, so that load reports every outcome.
+// interceptor. Its caller reports the outcome, see observed.
 func (p *Page) fetchDocument(ctx context.Context, reqID string, nav *js.Navigation, initiator string) (*document, error) {
 	target := nav.URL
 	headers := p.navigationHeaders(nav, initiator)
 
 	result, err := p.intercept(ctx, InterceptedRequest{
 		RequestID: reqID,
+		Resource:  ResourceDocument,
 		URL:       nav.URL,
 		Method:    nav.Method,
 		Stage:     StageRequest,
@@ -148,6 +153,7 @@ func (p *Page) fetchDocument(ctx context.Context, reqID string, nav *js.Navigati
 
 	result, err = p.intercept(ctx, InterceptedRequest{
 		RequestID:       reqID,
+		Resource:        ResourceDocument,
 		URL:             target,
 		Method:          nav.Method,
 		Stage:           StageResponse,

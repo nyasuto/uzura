@@ -12,7 +12,7 @@ import (
 
 // FetchDomain handles CDP Fetch domain methods for request interception.
 type FetchDomain struct {
-	page    *page.Page
+	*pageState
 	session *Session
 	mu      sync.Mutex
 	enabled bool
@@ -57,18 +57,12 @@ type interceptDecision struct {
 	respHeaders    map[string]string
 }
 
-// NewFetchDomain creates a FetchDomain.
-func NewFetchDomain(p *page.Page) *FetchDomain {
+func newFetchDomain(s *pageState) *FetchDomain {
 	return &FetchDomain{
-		page:            p,
+		pageState:       s,
 		pending:         make(map[string]chan interceptDecision),
 		pausedResponses: make(map[string]*pausedResponse),
 	}
-}
-
-// SetPage sets the page after construction (for circular dependency wiring).
-func (d *FetchDomain) SetPage(p *page.Page) {
-	d.page = p
 }
 
 // Register adds Fetch domain handlers to the registry.
@@ -80,11 +74,6 @@ func (d *FetchDomain) Register(r HandlerRegistry) {
 	r.HandleSession("Fetch.fulfillRequest", d.fulfillRequest)
 	r.HandleSession("Fetch.getResponseBody", d.getResponseBody)
 	r.HandleSession("Fetch.continueResponse", d.continueResponse)
-}
-
-// Interceptor returns a RequestInterceptor for use with page.Options.
-func (d *FetchDomain) Interceptor() page.RequestInterceptor {
-	return d.intercept
 }
 
 func (d *FetchDomain) enable(sess *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
@@ -106,6 +95,7 @@ func (d *FetchDomain) enable(sess *Session, params json.RawMessage) (json.RawMes
 		d.patterns = []RequestPattern{{URLPattern: "*", RequestStage: "Request"}}
 	}
 	d.mu.Unlock()
+	d.page.SetRequestInterceptor(d.intercept)
 
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
@@ -227,8 +217,8 @@ func (d *FetchDomain) intercept(ctx context.Context, req page.InterceptedRequest
 			"method":  req.Method,
 			"headers": flattenHeaders(req.Headers),
 		},
-		"frameId":      "main",
-		"resourceType": "Document",
+		"frameId":      frameID,
+		"resourceType": req.Resource,
 		"networkId":    req.RequestID,
 	}
 	if req.Stage == page.StageResponse {

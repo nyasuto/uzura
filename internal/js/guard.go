@@ -21,6 +21,9 @@ var ErrDocumentGone = errors.New("the page navigated or was closed")
 // The owner of the VM calls it when the document is gone, from any goroutine.
 func (vm *VM) End() { vm.end() }
 
+// Ended reports whether End was called.
+func (vm *VM) Ended() bool { return vm.life.Err() != nil }
+
 // guard runs fn with ctx as its limit. Once ctx is done the running script is
 // interrupted and no further page code is started. A Go panic raised by a
 // native binding is returned as an error. Guards may be nested.
@@ -28,7 +31,7 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	if vm.life.Err() != nil {
+	if vm.Ended() {
 		return ErrDocumentGone
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -52,7 +55,7 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 			<-interrupted
 			vm.runtime.ClearInterrupt()
 		}
-		if vm.life.Err() != nil {
+		if vm.Ended() {
 			err = ErrDocumentGone
 		}
 		vm.ctx = outer
@@ -67,20 +70,34 @@ func (vm *VM) Guard(ctx context.Context, fn func() error) error {
 	return vm.guard(ctx, fn)
 }
 
+// GuardPage is Guard for looking at values, which can run code of the page such
+// as getters. If that code navigates, it is not the caller who wants to.
+func (vm *VM) GuardPage(ctx context.Context, fn func() error) error {
+	return vm.guard(ctx, fn)
+}
+
+// Lock gives the caller exclusive use of the VM until Unlock. It fails with
+// ErrDocumentGone, also while it waits, once the document is gone: a script can
+// keep a VM busy in ways that nothing interrupts.
+func (vm *VM) Lock() error {
+	select {
+	case vm.busy <- struct{}{}:
+		if vm.Ended() {
+			vm.Unlock()
+			return ErrDocumentGone
+		}
+		return nil
+	case <-vm.life.Done():
+		return ErrDocumentGone
+	}
+}
+
+// Unlock ends the exclusive use of the VM.
+func (vm *VM) Unlock() { <-vm.busy }
+
 // stopped reports whether the active guard has run out of time.
 func (vm *VM) stopped() bool {
 	return vm.ctx != nil && vm.ctx.Err() != nil
-}
-
-// EvalContext is Eval with a limit: the script is interrupted when ctx is done.
-func (vm *VM) EvalContext(ctx context.Context, src string) (result interface{}, err error) {
-	defer vm.beginUserAction()()
-	err = vm.guard(ctx, func() error {
-		var evalErr error
-		result, evalErr = vm.Eval(src)
-		return evalErr
-	})
-	return result, err
 }
 
 // call invokes a page callback. Errors are reported to the console, as a

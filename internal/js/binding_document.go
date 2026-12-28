@@ -12,7 +12,8 @@ func BindDocument(vm *VM, doc *dom.Document) {
 		doc:        doc,
 		window:     dom.NewDocument(),
 		events:     newEventStore(),
-		wrappers:   make(map[*dom.Element]*goja.Object),
+		wrappers:   make(map[dom.Node]*goja.Object),
+		nodes:      make(map[*goja.Object]dom.Node),
 		clicking:   make(map[*dom.Element]bool),
 		edited:     make(map[*dom.Element]*controlEdits),
 		readyState: "complete",
@@ -36,10 +37,11 @@ type docBinder struct {
 	// window stands in for the window object as an event target.
 	window *dom.Document
 	events *eventStore
-	// wrappers keeps one JS object per element, so that identity comparisons
+	// wrappers keeps one JS object per node, so that identity comparisons
 	// and properties set by the page (el.onclick = ...) work.
-	wrappers   map[*dom.Element]*goja.Object
-	clicking   map[*dom.Element]bool // elements whose click is being handled
+	wrappers   map[dom.Node]*goja.Object
+	nodes      map[*goja.Object]dom.Node // the reverse of wrappers
+	clicking   map[*dom.Element]bool     // elements whose click is being handled
 	readyState string
 	edited     map[*dom.Element]*controlEdits
 	patterns   patternChecker
@@ -48,12 +50,11 @@ type docBinder struct {
 }
 
 func (b *docBinder) makeDocumentObj() *goja.Object {
-	obj := b.vm.runtime.NewObject()
+	obj := b.newWrapper(b.doc)
 
 	// nodeType = 9 (Document) — required for CDP subtype detection.
 	_ = obj.Set("nodeType", 9)
 	_ = obj.Set("nodeName", "#document")
-	b.addNodeJSON(obj)
 
 	_ = obj.DefineAccessorProperty("title",
 		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {

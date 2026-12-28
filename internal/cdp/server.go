@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -247,7 +248,16 @@ func (s *Server) Broadcast(method string, params interface{}) {
 	}
 }
 
-func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
+// dispatch calls the handler for req. A panic in there, which can come from
+// deep inside the engine, costs this request and not the other pages.
+func (s *Server) dispatch(sess *Session, req Request) (resp Response, events []Event) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[CDP] %s failed: %v\n%s", req.Method, r, debug.Stack())
+			resp = Response{ID: req.ID, Error: &RPCError{Code: -32603, Message: "internal error"}}
+			events = nil
+		}
+	}()
 	if s.debugLog {
 		log.Printf("[CDP] → %s (id=%d session=%q)", req.Method, req.ID, req.SessionID)
 	}

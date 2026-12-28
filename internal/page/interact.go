@@ -27,13 +27,13 @@ func (p *Page) Submit(ctx context.Context, el *dom.Element) (navigated bool, err
 
 // Evaluate runs a script in the page and then handles its consequences, such
 // as setting location.href. The value is that of the script itself.
-func (p *Page) Evaluate(ctx context.Context, script string) (value interface{}, navigated bool, err error) {
+func (p *Page) Evaluate(ctx context.Context, script string) (text string, navigated bool, err error) {
 	navigated, err = p.Run(ctx, SettleTime, func(vm *js.VM) error {
 		var evalErr error
-		value, evalErr = vm.EvalContext(ctx, script)
+		text, evalErr = vm.EvalText(ctx, script)
 		return evalErr
 	})
-	return value, navigated, err
+	return text, navigated, err
 }
 
 // Run gives action exclusive use of the VM, lets timers that come due within
@@ -79,10 +79,21 @@ func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*j
 // WithVM gives fn exclusive use of the VM, without the consequences that Run
 // handles. fn must not call WithVM or Run.
 func (p *Page) WithVM(fn func(*js.VM) error) error {
-	p.vmMu.Lock()
-	defer p.vmMu.Unlock()
-	if p.IsClosed() {
-		return ErrPageClosed
+	vm, err := p.lockVM()
+	if err != nil {
+		return err
 	}
-	return fn(p.VM())
+	defer vm.Unlock()
+	return fn(vm)
+}
+
+func (p *Page) lockVM() (*js.VM, error) {
+	for !p.IsClosed() {
+		vm := p.VM()
+		if vm.Lock() == nil {
+			return vm, nil
+		}
+		// The page moved on in the meantime, so there is another VM.
+	}
+	return nil, ErrPageClosed
 }

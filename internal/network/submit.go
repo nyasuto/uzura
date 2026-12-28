@@ -24,8 +24,9 @@ func (f *Fetcher) PostContext(ctx context.Context, url string, body []byte, head
 	return resp, nil
 }
 
-// FetchScript retrieves the source text of an external script.
-func (f *Fetcher) FetchScript(ctx context.Context, url string, headers http.Header) (string, error) {
+// FetchScript retrieves an external script, whatever its status is. The body of
+// the response has been read, it is returned as src.
+func (f *Fetcher) FetchScript(ctx context.Context, url string, headers http.Header) (resp *http.Response, src []byte, err error) {
 	h := http.Header{
 		"Accept":         {"*/*"},
 		"Sec-Fetch-Dest": {"script"},
@@ -34,23 +35,20 @@ func (f *Fetcher) FetchScript(ctx context.Context, url string, headers http.Head
 	for k, v := range headers {
 		h[k] = v
 	}
-	resp, err := f.doFetch(ctx, url, h)
+	resp, err = f.doFetch(ctx, url, h)
 	if err != nil {
-		return "", fmt.Errorf("fetching script %s: %w", url, err)
+		return nil, nil, fmt.Errorf("fetching: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("fetching script %s: HTTP %d", url, resp.StatusCode)
-	}
 	if err = DecompressResponse(resp); err != nil {
-		return "", fmt.Errorf("decompressing script %s: %w", url, err)
+		return nil, nil, fmt.Errorf("decompressing: %w", err)
 	}
-	src, err := io.ReadAll(io.LimitReader(resp.Body, MaxScriptSize+1))
+	src, err = io.ReadAll(io.LimitReader(resp.Body, MaxScriptSize+1))
 	if err != nil {
-		return "", fmt.Errorf("reading script %s: %w", url, err)
+		return nil, nil, fmt.Errorf("reading: %w", err)
 	}
 	if len(src) > MaxScriptSize {
-		return "", fmt.Errorf("script %s is larger than %d bytes", url, MaxScriptSize)
+		return nil, nil, fmt.Errorf("larger than %d bytes", MaxScriptSize)
 	}
-	return string(src), nil
+	return resp, src, nil
 }

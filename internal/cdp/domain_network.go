@@ -10,23 +10,13 @@ import (
 
 // NetworkDomain handles CDP Network domain methods.
 type NetworkDomain struct {
-	page    *page.Page
-	session *Session
-	mu      sync.Mutex
-	bodies  map[string][]byte // requestId → response body
+	*pageState
+	mu     sync.Mutex
+	bodies map[string][]byte // response bodies of the current document, by request ID
 }
 
-// NewNetworkDomain creates a NetworkDomain wrapping the given page.
-func NewNetworkDomain(p *page.Page) *NetworkDomain {
-	return &NetworkDomain{
-		page:   p,
-		bodies: make(map[string][]byte),
-	}
-}
-
-// SetPage sets the page after construction (for circular dependency wiring).
-func (d *NetworkDomain) SetPage(p *page.Page) {
-	d.page = p
+func newNetworkDomain(s *pageState) *NetworkDomain {
+	return &NetworkDomain{pageState: s, bodies: make(map[string][]byte)}
 }
 
 // Register adds Network domain handlers to the registry.
@@ -35,16 +25,8 @@ func (d *NetworkDomain) Register(r HandlerRegistry) {
 	r.Handle("Network.getResponseBody", d.getResponseBody)
 }
 
-// Observer returns a NetworkObserver callback for use with page.Options.
-func (d *NetworkDomain) Observer() page.NetworkObserver {
-	return d.handleNetworkEvent
-}
-
 func (d *NetworkDomain) enable(sess *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
-	d.mu.Lock()
-	d.session = sess
-	d.mu.Unlock()
-
+	d.page.SetNetworkObserver(func(evt page.NetworkEvent) { d.handleNetworkEvent(sess, evt) })
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
 }
@@ -72,15 +54,7 @@ func (d *NetworkDomain) getResponseBody(params json.RawMessage) (json.RawMessage
 	return r, err
 }
 
-func (d *NetworkDomain) handleNetworkEvent(evt page.NetworkEvent) {
-	d.mu.Lock()
-	sess := d.session
-	d.mu.Unlock()
-
-	if sess == nil {
-		return
-	}
-
+func (d *NetworkDomain) handleNetworkEvent(sess *Session, evt page.NetworkEvent) {
 	switch evt.Type {
 	case page.NetworkRequestWillBeSent:
 		d.sendRequestWillBeSent(sess, evt)
@@ -104,11 +78,11 @@ func (d *NetworkDomain) sendRequestWillBeSent(sess *Session, evt page.NetworkEve
 
 	_ = sess.SendEvent("Network.requestWillBeSent", map[string]interface{}{
 		"requestId":   evt.RequestID,
-		"loaderId":    evt.RequestID,
-		"documentURL": evt.URL,
+		"loaderId":    evt.LoaderID,
+		"documentURL": evt.DocumentURL,
 		"timestamp":   evt.Timestamp,
-		"type":        "Document",
-		"frameId":     "main",
+		"type":        evt.Resource,
+		"frameId":     frameID,
 		"request": map[string]interface{}{
 			"url":     evt.URL,
 			"method":  evt.Method,
@@ -127,10 +101,10 @@ func (d *NetworkDomain) sendResponseReceived(sess *Session, evt page.NetworkEven
 
 	_ = sess.SendEvent("Network.responseReceived", map[string]interface{}{
 		"requestId": evt.RequestID,
-		"loaderId":  evt.RequestID,
+		"loaderId":  evt.LoaderID,
 		"timestamp": evt.Timestamp,
-		"type":      "Document",
-		"frameId":   "main",
+		"type":      evt.Resource,
+		"frameId":   frameID,
 		"response": map[string]interface{}{
 			"url":        evt.URL,
 			"status":     evt.StatusCode,
@@ -153,7 +127,7 @@ func (d *NetworkDomain) sendLoadingFailed(sess *Session, evt page.NetworkEvent) 
 	_ = sess.SendEvent("Network.loadingFailed", map[string]interface{}{
 		"requestId": evt.RequestID,
 		"timestamp": evt.Timestamp,
-		"type":      "Document",
+		"type":      evt.Resource,
 		"errorText": evt.ErrorText,
 	})
 }
@@ -161,5 +135,8 @@ func (d *NetworkDomain) sendLoadingFailed(sess *Session, evt page.NetworkEvent) 
 func (d *NetworkDomain) storeBody(evt page.NetworkEvent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if evt.Resource == page.ResourceDocument {
+		clear(d.bodies)
+	}
 	d.bodies[evt.RequestID] = evt.Body
 }

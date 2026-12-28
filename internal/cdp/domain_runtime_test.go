@@ -10,9 +10,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nyasuto/uzura/internal/cdp"
-	"github.com/nyasuto/uzura/internal/js"
-	"github.com/nyasuto/uzura/internal/network"
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 const runtimeTestHTML = `<!DOCTYPE html><html><head><title>Runtime Test</title></head>` +
@@ -27,21 +24,8 @@ func startRuntimeServer(t *testing.T) (srv *cdp.Server, htmlSrv *httptest.Server
 	}))
 	t.Cleanup(html.Close)
 
-	rd := cdp.NewRuntimeDomain(nil)
-
-	fetcher := network.NewFetcher(nil)
-	p := page.New(&page.Options{
-		Fetcher:   fetcher,
-		VMOptions: []js.Option{js.WithConsoleCallback(rd.ConsoleCallback())},
-	})
-	rd.SetPage(p)
-
 	s := cdp.NewServer(cdp.WithAddr(":0"))
-	pageDomain := cdp.NewPageDomain(p)
-	pageDomain.Register(s)
-	domDomain := cdp.NewDOMDomain(p)
-	domDomain.Register(s)
-	rd.Register(s)
+	cdp.Setup(s, cdp.SetupOptions{})
 
 	ctx := context.Background()
 	if err := s.Start(ctx); err != nil {
@@ -54,43 +38,6 @@ func startRuntimeServer(t *testing.T) (srv *cdp.Server, htmlSrv *httptest.Server
 	})
 
 	return s, html
-}
-
-// startRuntimeServerWithConsole sets up a server where console callback is wired to the runtime domain.
-func startRuntimeServerWithConsole(t *testing.T) (srv *cdp.Server, htmlSrv *httptest.Server, rd *cdp.RuntimeDomain) {
-	t.Helper()
-
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(runtimeTestHTML))
-	}))
-	t.Cleanup(html.Close)
-
-	rd = cdp.NewRuntimeDomain(nil)
-
-	fetcher := network.NewFetcher(nil)
-	p := page.New(&page.Options{
-		Fetcher:   fetcher,
-		VMOptions: []js.Option{js.WithConsoleCallback(rd.ConsoleCallback())},
-	})
-	rd.SetPage(p)
-
-	s := cdp.NewServer(cdp.WithAddr(":0"))
-	pageDomain := cdp.NewPageDomain(p)
-	pageDomain.Register(s)
-	rd.Register(s)
-
-	ctx := context.Background()
-	if err := s.Start(ctx); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = s.Shutdown(ctx)
-	})
-
-	return s, html, rd
 }
 
 func TestRuntimeEnable(t *testing.T) {
@@ -478,8 +425,7 @@ func TestRuntimeCallFunctionOnInvalidObjectID(t *testing.T) {
 }
 
 func TestRuntimeConsoleAPICalled(t *testing.T) {
-	s, _, rd := startRuntimeServerWithConsole(t)
-	_ = rd
+	s, _ := startRuntimeServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn := dialWS(t, ctx, s.Addr())

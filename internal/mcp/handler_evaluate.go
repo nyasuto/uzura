@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/nyasuto/uzura/internal/markdown"
 	"github.com/nyasuto/uzura/internal/page"
@@ -32,7 +31,7 @@ func EvaluateTool() Tool {
 		"format": {
 			"type": "string",
 			"enum": ["result", "markdown"],
-			"description": "出力形式。result=JS実行結果（デフォルト）、markdown=JS実行後のDOMからmarkdown生成"
+			"description": "出力形式。result=JS実行結果。オブジェクトはJSON（デフォルト）、markdown=JS実行後のDOMからmarkdown生成"
 		}
 	},
 	"required": ["script"]
@@ -64,10 +63,10 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		return errorResult("error: %s", err), nil
 	}
 
-	var val any
+	var text string
 	var navigated bool
 	err = session.Act(p, func(pg *page.Page) (err error) {
-		val, navigated, err = pg.Evaluate(ctx, params.Script)
+		text, navigated, err = pg.Evaluate(ctx, params.Script)
 		return err
 	})
 	if err != nil {
@@ -89,7 +88,6 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		return contentResult(notice, md), nil
 	}
 
-	text := fmt.Sprintf("%v", val)
 	if navigated {
 		return contentResult("", text+"\n"+notice), nil
 	}

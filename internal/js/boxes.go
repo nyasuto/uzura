@@ -166,14 +166,6 @@ func rootOf(n dom.Node) dom.Node {
 	return n
 }
 
-// nodeOf is unwrapNode that also accepts the document.
-func (b *docBinder) nodeOf(v goja.Value) dom.Node {
-	if v.SameAs(b.vm.runtime.Get("document")) {
-		return b.doc
-	}
-	return b.unwrapNode(v)
-}
-
 // ElementAt returns the element that has its box at a point of the viewport,
 // or nil. It needs WithBoxes.
 func (vm *VM) ElementAt(x, y float64) *dom.Element {
@@ -192,6 +184,14 @@ func (vm *VM) DispatchMouse(ctx context.Context, el *dom.Element, eventType stri
 	})
 }
 
+// Document returns the document that the VM belongs to, or nil.
+func (vm *VM) Document() *dom.Document {
+	if vm.binder == nil {
+		return nil
+	}
+	return vm.binder.doc
+}
+
 // WrapNode returns the script object that stands for a node of the document.
 func (vm *VM) WrapNode(n dom.Node) goja.Value {
 	if vm.binder == nil {
@@ -200,19 +200,10 @@ func (vm *VM) WrapNode(n dom.Node) goja.Value {
 	return vm.binder.wrapNode(n)
 }
 
-// NodeOf returns the node that a script object stands for, or nil. Call it
-// within Guard: looking at an object can run code of the page.
+// NodeOf returns the node that a script object stands for, or nil.
 func (vm *VM) NodeOf(v goja.Value) dom.Node {
-	obj, ok := v.(*goja.Object)
-	if !ok || vm.binder == nil {
+	if vm.binder == nil {
 		return nil
 	}
-	if obj.SameAs(vm.runtime.Get("document")) {
-		return vm.binder.doc
-	}
-	if goNode := obj.Get("_goNode"); goNode != nil {
-		n, _ := goNode.Export().(dom.Node)
-		return n
-	}
-	return nil
+	return vm.binder.nodeOf(v)
 }

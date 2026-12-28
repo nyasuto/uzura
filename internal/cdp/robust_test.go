@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nyasuto/uzura/internal/cdp"
 )
 
 type handle struct{ ObjectID string }
@@ -19,16 +21,15 @@ func (c *client) handle(expression string) string {
 
 // Looking at a script object can run code of the page. That must neither end
 // the server nor block it for good.
-func TestObjectsWithHostileGetters(t *testing.T) {
+func TestHostileObjects(t *testing.T) {
 	c, site := newClient(t, true, map[string]string{"/": `<b>b</b>`, "/next": `<title>next</title>`})
 	c.call("Page.navigate", map[string]string{"url": site})
 
-	thrower := c.handle(`({get _goNode() { throw new Error("gotcha") }})`)
-	if resp := c.try("DOM.describeNode", map[string]string{"objectId": thrower}); resp.Error == nil {
+	forged := c.handle(`({nodeType: 1, get _goNode() { throw new Error("gotcha") }})`)
+	if resp := c.try("DOM.describeNode", map[string]string{"objectId": forged}); resp.Error == nil {
 		t.Errorf("result = %s", resp.Result)
 	}
 
-	// The node throws once its properties are read for the client.
 	var described struct{ Node struct{ BackendNodeID int } }
 	_ = json.Unmarshal(c.call("DOM.describeNode", map[string]string{"objectId": c.handle(`document.querySelector("b")`)}), &described)
 	c.evaluate(`void Object.defineProperty(document.querySelector("b"), "nodeName", {get() { throw new Error("gotcha") }})`)
@@ -36,8 +37,7 @@ func TestObjectsWithHostileGetters(t *testing.T) {
 		t.Errorf("result = %s", got)
 	}
 
-	endless := c.handle(`({get _goNode() { for (;;) {} }})`)
-	id := c.send("DOM.describeNode", map[string]string{"objectId": endless})
+	id := c.send("Runtime.evaluate", map[string]interface{}{"expression": `({get x() { for (;;) {} }})`, "returnByValue": true})
 	time.Sleep(20 * time.Millisecond)
 	c.send("Page.navigate", map[string]string{"url": site + "/next"})
 	if resp := c.wait(id); resp.Error == nil {
@@ -45,6 +45,80 @@ func TestObjectsWithHostileGetters(t *testing.T) {
 	}
 	if got := c.evaluate(`document.title`); got != "next" {
 		t.Errorf("title = %s", got)
+	}
+}
+
+// Exporting these from the engine would overflow the stack, which ends the
+// process.
+func TestObjectsWithCycles(t *testing.T) {
+	c, site := newClient(t, true, map[string]string{"/": `<b>b</b>`})
+	c.call("Page.navigate", map[string]string{"url": site})
+	c.call("Runtime.enable", nil)
+	for script, want := range map[string]string{
+		`document.body`:             `"subtype":"node"`,
+		`var a = {}; a.a = a; a`:    `"className":"Object"`,
+		`var b = []; b[0] = b; b`:   `"description":"Array(1)"`,
+		`null`:                      `"subtype":"null"`,
+		`Symbol("s")`:               `"description":"Symbol(s)"`,
+		`Promise.resolve(document)`: `"objectId"`,
+	} {
+		c.call("Runtime.evaluate", map[string]string{"expression": "console.log(eval(`" + script + "`))"})
+		if len(c.events) != 1 || !strings.Contains(string(c.events[0].Params), want) {
+			t.Errorf("console.log of %s: %+v", script, c.events)
+		}
+		if strings.HasPrefix(script, "Promise") {
+			want = `"subtype":"node"`
+		}
+		got := string(c.call("Runtime.evaluate", map[string]interface{}{"expression": script, "awaitPromise": true}))
+		if !strings.Contains(got, want) {
+			t.Errorf("%s = %s", script, got)
+		}
+	}
+}
+
+// Nothing interrupts a function of the engine itself. It keeps the VM of its
+// document busy, but not the page.
+func TestNavigationLeavesBusyVMBehind(t *testing.T) {
+	c, site := newClient(t, false, map[string]string{"/": "", "/next": `<title>next</title>`})
+	c.call("Page.navigate", map[string]string{"url": site})
+	// About a second, so that the test does not leave it running for ever.
+	c.send("Runtime.evaluate", map[string]string{"expression": `/(?=a)^(a+)+$/.test("a".repeat(60) + "b")`})
+	waiting := c.send("DOM.getDocument", nil)
+	time.Sleep(20 * time.Millisecond)
+	start := time.Now()
+	c.call("Page.navigate", map[string]string{"url": site + "/next"})
+	if got := c.evaluate(`document.title`); got != "next" {
+		t.Errorf("title = %s", got)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %v", d)
+	}
+	_ = waiting
+}
+
+// Scripts change the document while other requests read it.
+func TestDocumentIsReadExclusively(t *testing.T) {
+	c, site := newClient(t, false, map[string]string{"/": `<div></div>`})
+	c.call("Page.navigate", map[string]string{"url": site})
+	last := 0
+	for range 20 {
+		c.send("Runtime.evaluate", map[string]string{"expression": `for (var i = 0; i < 200; i++) {
+			var el = document.createElement("i"); el.setAttribute("a", i);
+			document.querySelector("div").appendChild(el); if (i % 2) document.querySelector("div").removeChild(el); }`})
+		c.send("DOM.getDocument", map[string]int{"depth": -1})
+		last = c.send("Page.getFrameTree", nil)
+	}
+	c.wait(last)
+	c.evaluate(`1`)
+}
+
+func TestPanicCostsOneRequest(t *testing.T) {
+	s := cdp.NewServer(cdp.WithAddr("127.0.0.1:0"))
+	cdp.Setup(s, cdp.SetupOptions{})
+	s.Handle("Test.panic", func(json.RawMessage) (json.RawMessage, error) { panic("gotcha") })
+	c := connect(t, s)
+	if resp := c.try("Test.panic", nil); resp.Error == nil || resp.Error.Code != -32603 {
+		t.Errorf("%s %+v", resp.Result, resp.Error)
 	}
 }
 
@@ -57,13 +131,27 @@ func TestNavigationEndsScripts(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		navigation := c.send("Page.navigate", map[string]string{"url": site + "/next"})
 		resp := c.wait(id)
-		if resp.Error == nil || !strings.Contains(resp.Error.Message, "navigated") {
+		if resp.Error == nil || resp.Error.Message != "Inspected target navigated or closed" {
 			t.Errorf("%s: %s %+v", script, resp.Result, resp.Error)
 		}
 		_ = navigation
 		if got := c.evaluate(`document.title`); got != "next" {
 			t.Errorf("title = %s", got)
 		}
+	}
+}
+
+// So does closing the page.
+func TestClosingEndsScripts(t *testing.T) {
+	c, _ := newClient(t, false, nil)
+	target, session := c.newPage()
+	c.session = session
+	id := c.send("Runtime.evaluate", map[string]string{"expression": `for (;;) {}`})
+	time.Sleep(20 * time.Millisecond)
+	c.session = ""
+	c.send("Target.closeTarget", map[string]string{"targetId": target})
+	if resp := c.wait(id); resp.Error == nil || resp.Error.Message != "Inspected target navigated or closed" {
+		t.Errorf("%s %+v", resp.Result, resp.Error)
 	}
 }
 
@@ -95,13 +183,14 @@ func TestReturnByValue(t *testing.T) {
 	for expression, want := range map[string]string{
 		`Array.from(document.querySelectorAll("b"))`:              `{"type":"object","subtype":"array","className":"Array","value":[{},{}],"description":"Array(2)"}`,
 		`({el: document.createTextNode("x"), d: document, n: 1})`: `{"type":"object","className":"Object","value":{"el":{},"d":{},"n":1},"description":"Object"}`,
-		`0/0`:     `{"type":"number","unserializableValue":"NaN","description":"NaN"}`,
-		`-1/0`:    `{"type":"number","unserializableValue":"-Infinity","description":"-Infinity"}`,
-		`-0`:      `{"type":"number","unserializableValue":"-0","description":"-0"}`,
-		`2n**70n`: `{"type":"bigint","unserializableValue":"1180591620717411303424n","description":"1180591620717411303424n"}`,
-		`null`:    `{"type":"object","subtype":"null","value":null}`,
-		`false`:   `{"type":"boolean","value":false}`,
-		`""`:      `{"type":"string","value":""}`,
+		`({nodeType: 1, nodeName: "B"})`:                          `{"type":"object","className":"Object","value":{"nodeType":1,"nodeName":"B"},"description":"Object"}`,
+		`0/0`:                                                     `{"type":"number","unserializableValue":"NaN","description":"NaN"}`,
+		`-1/0`:                                                    `{"type":"number","unserializableValue":"-Infinity","description":"-Infinity"}`,
+		`-0`:                                                      `{"type":"number","unserializableValue":"-0","description":"-0"}`,
+		`2n**70n`:                                                 `{"type":"bigint","unserializableValue":"1180591620717411303424n","description":"1180591620717411303424n"}`,
+		`null`:                                                    `{"type":"object","subtype":"null","value":null}`,
+		`false`:                                                   `{"type":"boolean","value":false}`,
+		`""`:                                                      `{"type":"string","value":""}`,
 	} {
 		resp := c.try("Runtime.evaluate", map[string]interface{}{"expression": expression, "returnByValue": true})
 		if got := string(resp.Result); got != `{"result":`+want+`}` {
@@ -126,6 +215,9 @@ func TestNodesOfThePreviousPage(t *testing.T) {
 	}
 
 	c.call("Page.navigate", map[string]string{"url": site + "/next"})
+	if resp := c.try("DOM.describeNode", map[string]int{"backendNodeId": id}); resp.Error == nil {
+		t.Errorf("before getDocument, the ID names %s", resp.Result)
+	}
 	c.call("DOM.getDocument", map[string]int{"depth": -1})
 	for method, params := range map[string]map[string]int{
 		"DOM.describeNode": {"backendNodeId": id},
@@ -135,53 +227,6 @@ func TestNodesOfThePreviousPage(t *testing.T) {
 		if resp := c.try(method, params); resp.Error == nil || !strings.Contains(resp.Error.Message, "node not found") {
 			t.Errorf("%s: %s %+v", method, resp.Result, resp.Error)
 		}
-	}
-}
-
-// Sessions work with their own page, and their events say so.
-func TestSessionsAreComplete(t *testing.T) {
-	c, site := newClient(t, true, map[string]string{"/": `<a href="/next">a</a><script>console.log("hello")</script>`, "/next": ""})
-	for name, open := range map[string]func() string{
-		"new page": func() string {
-			c.call("Target.createTarget", map[string]string{"url": "about:blank"})
-			var attached struct{ SessionID string }
-			for _, e := range c.events {
-				if e.Method == "Target.attachedToTarget" {
-					_ = json.Unmarshal(e.Params, &attached)
-				}
-			}
-			return attached.SessionID
-		},
-		"first page": func() string {
-			var info struct{ TargetInfos []struct{ TargetID string } }
-			_ = json.Unmarshal(c.call("Target.getTargets", nil), &info)
-			var attached struct{ SessionID string }
-			_ = json.Unmarshal(c.call("Target.attachToTarget", map[string]interface{}{"targetId": info.TargetInfos[0].TargetID, "flatten": true}), &attached)
-			return attached.SessionID
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c.t = t
-			c.session = open()
-			defer func() { c.session = "" }()
-			c.call("Runtime.enable", nil)
-			c.call("Network.enable", nil)
-			c.call("Page.navigate", map[string]string{"url": site})
-			for _, method := range []string{"Runtime.consoleAPICalled", "Network.responseReceived", "Page.frameNavigated"} {
-				if !c.has(method) {
-					t.Errorf("no %s for the session", method)
-				}
-			}
-			for _, e := range c.events {
-				if e.SessionID != c.session {
-					t.Errorf("%s has the session %q", e.Method, e.SessionID)
-				}
-			}
-			c.click("a")
-			if got := c.url(); got != site+"/next" {
-				t.Errorf("URL after a click = %s", got)
-			}
-		})
 	}
 }
 

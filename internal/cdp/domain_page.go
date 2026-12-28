@@ -5,18 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 // PageDomain handles CDP Page domain methods.
 type PageDomain struct {
 	*pageState
-}
-
-// NewPageDomain creates a PageDomain wrapping the given page.
-func NewPageDomain(p *page.Page) *PageDomain {
-	return &PageDomain{pageState: newPageState(p)}
 }
 
 // Register adds Page domain handlers to the registry.

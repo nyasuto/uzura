@@ -108,6 +108,40 @@ func TestScriptsOfPublicPageCannotReachLAN(t *testing.T) {
 	}
 }
 
+// Looking at a value runs its getters, which is not what the caller asked for.
+func TestGettersOfPublicPageCannotReachLAN(t *testing.T) {
+	const trap = `({get x() { location.href = "LAN/x"; return 1 }})`
+	l := newLANTest(t, trap)
+	script := strings.ReplaceAll(trap, "LAN", l.lan)
+	ctx := context.Background()
+	for name, look := range map[string]func(p *Page) error{
+		"evaluate": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, script)
+			return err
+		},
+		"CDP client": func(p *Page) error {
+			_, err := p.Run(ctx, 0, func(vm *js.VM) error {
+				return vm.GuardPage(ctx, func() error {
+					v, err := vm.EvalRaw(script)
+					vm.Describe(v)
+					return err
+				})
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, console := l.open(t, l.public+"/", true)
+			if err := look(p); err != nil {
+				t.Fatal(err)
+			}
+			if hits := l.reached(); hits != "" || !strings.Contains(console.String(), "private address") {
+				t.Errorf("private server got %q, console = %q", hits, console)
+			}
+		})
+	}
+}
+
 // What the caller asks for is not restricted.
 func TestCallerCanReachLAN(t *testing.T) {
 	const html = `<a id="link" href="LAN/x">x</a>

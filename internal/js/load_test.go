@@ -69,7 +69,7 @@ func TestRunawayScripts(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("LoadScripts did not stop")
 			}
-			if v, err := vm.EvalContext(context.Background(), `1 + 1`); err != nil || v != int64(2) {
+			if v, err := vm.EvalText(context.Background(), `1 + 1`); err != nil || v != "2" {
 				t.Errorf("VM unusable afterwards: %v, %v", v, err)
 			}
 		})

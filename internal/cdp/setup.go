@@ -36,20 +36,13 @@ func Setup(s *Server, opts SetupOptions) *page.Page {
 	return p
 }
 
-// registerPage lets the handlers of r work with p. The events of p go to the
-// client that registered last.
+// registerPage lets the handlers of r work with p. A domain of p sends its
+// events to the client that enabled it last.
 func registerPage(p *page.Page, r HandlerRegistry) {
 	state := newPageState(p)
-	runtimeDomain := &RuntimeDomain{pageState: state}
-	networkDomain := NewNetworkDomain(p)
-	fetchDomain := NewFetchDomain(p)
-	p.SetConsoleObserver(runtimeDomain.ConsoleCallback())
-	p.SetNetworkObserver(networkDomain.Observer())
-	p.SetRequestInterceptor(fetchDomain.Interceptor())
-
 	for _, domain := range []interface{ Register(HandlerRegistry) }{
-		&PageDomain{pageState: state}, newDOMDomain(state), newInputDomain(state),
-		runtimeDomain, networkDomain, fetchDomain,
+		&PageDomain{state}, newDOMDomain(state), newInputDomain(state),
+		&RuntimeDomain{state}, newNetworkDomain(state), newFetchDomain(state),
 	} {
 		domain.Register(r)
 	}

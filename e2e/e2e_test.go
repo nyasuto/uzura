@@ -28,18 +28,18 @@ func startFullServer(t *testing.T) (wsEndpoint, htmlURL string) {
 	return startServerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(testHTML))
-	}))
+	}), cdp.SetupOptions{})
 }
 
 // startServerFor is startFullServer for the pages of the given handler.
-func startServerFor(t *testing.T, pages http.Handler) (wsEndpoint, htmlURL string) {
+func startServerFor(t *testing.T, pages http.Handler, opts cdp.SetupOptions) (wsEndpoint, htmlURL string) {
 	t.Helper()
 
 	htmlSrv := httptest.NewServer(pages)
 	t.Cleanup(htmlSrv.Close)
 
 	s := cdp.NewServer(cdp.WithAddr(":0"), cdp.WithBrowserVersion("Uzura/test"))
-	cdp.Setup(s, cdp.SetupOptions{})
+	cdp.Setup(s, opts)
 
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatalf("start CDP server: %v", err)
@@ -117,6 +117,24 @@ func TestPuppeteerConnect(t *testing.T) {
 	runNode(t, "puppeteer_test.mjs", wsEndpoint, htmlURL)
 }
 
+func TestPuppeteerInterceptScripts(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not found, skipping puppeteer test")
+	}
+	if _, err := os.Stat(filepath.Join(e2eDir(t), "node_modules")); err != nil {
+		t.Skip("node_modules not found, run 'npm install' in e2e/ first")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<title>start</title><script src="/a.js"></script><script src="/blocked.js"></script>`)
+	})
+	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "document.title += %q", " "+r.PathValue("file"))
+	})
+	wsEndpoint, url := startServerFor(t, mux, cdp.SetupOptions{EnableScripts: true})
+	runNode(t, "puppeteer_scripts_test.mjs", wsEndpoint, url)
+}
+
 // shop is a small site that can only be used by clicking through it.
 func shop() http.Handler {
 	mux := http.NewServeMux()
@@ -144,7 +162,7 @@ func TestPuppeteerClick(t *testing.T) {
 		t.Skip("node_modules not found, run 'npm install' in e2e/ first")
 	}
 
-	wsEndpoint, shopURL := startServerFor(t, shop())
+	wsEndpoint, shopURL := startServerFor(t, shop(), cdp.SetupOptions{})
 	runNode(t, "puppeteer_click_test.mjs", wsEndpoint, shopURL)
 }
 

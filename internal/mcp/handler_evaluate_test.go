@@ -56,6 +56,26 @@ func TestEvaluate_DOMAccess(t *testing.T) {
 	}
 }
 
+func TestEvaluate_Objects(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<title>t</title><p>p</p>`)
+	}))
+	defer ts.Close()
+	s := NewServer()
+	RegisterEvaluateTool(s)
+	for script, want := range map[string]string{
+		`({a: [1, "b"]})`:             `{"a":[1,"b"]}`,
+		`document.querySelector("p")`: `{}`,
+		`var a = {}; a.a = a; a`:      `[object Object]`,
+		`null`:                        `null`,
+	} {
+		_, result := callTool(s, "evaluate", fmt.Sprintf(`{"url":%q,"script":%q}`, ts.URL, script))
+		if result == nil || result.IsError || result.Content[0].Text != want {
+			t.Errorf("%s = %+v, want %s", script, result, want)
+		}
+	}
+}
+
 func TestEvaluate_ScriptError(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
