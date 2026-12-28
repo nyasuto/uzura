@@ -28,7 +28,7 @@ func InteractTool() Tool {
 		` + pageProperties + `,
 		"selector": {
 			"type": "string",
-			"description": "操作対象のCSSセレクター"
+			"description": "操作対象のCSSセレクター、または semantic_tree が返したID（node:12 の形）"
 		},
 		"action": {
 			"type": "string",
@@ -37,7 +37,7 @@ func InteractTool() Tool {
 		},
 		"value": {
 			"type": "string",
-			"description": "fill時の入力値"
+			"description": "fill時の入力値。選択欄には option の value を渡す"
 		}
 	},
 	"required": ["selector", "action"]

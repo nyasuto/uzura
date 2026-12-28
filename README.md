@@ -78,7 +78,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 |--------|------|--------|
 | `browse` | URL を開いてコンテンツ取得。`page_id` を返す | `url`, `format` (text/html/json/markdown), `max_length`, `reload` |
 | `semantic_tree` | ページの構造化表現を取得 | `page_id`, `max_depth` |
-| `query` | CSS セレクターで要素を検索 | `page_id`, `selector`, `attribute`, `limit`, `offset` |
+| `query` | 要素を検索し、テキストや属性を返す | `page_id`, `selector`, `attribute`, `html`, `limit`, `offset` |
 | `evaluate` | 渡した JavaScript をページ上で実行。結果のオブジェクトは JSON で返す | `page_id`, `script`, `format` (result/markdown) |
 | `interact` | 要素のクリック・フォーム入力・フォーム送信 | `page_id`, `selector`, `action` (click/fill/submit), `value` |
 | `close_page` | 保持しているページを閉じて、Cookie を破棄 | `page_id` |
@@ -87,7 +87,13 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 `close_page` 以外は、`page_id` の代わりに `url` と `js`（既定は `false`）でもページを指定できます。
 
-`interact` の `selector` には、同じページの `semantic_tree` が返す NodeID を `node:12` の形でも指定できます。
+`query` と `interact` の `selector` には、CSS セレクターのほか、同じページの `semantic_tree` が返す NodeID を `node:12` の形で指定できます（`[link#12]` なら `node:12`）。
+
+`query` は各要素の `text` と、`attribute` で指定した属性の `value` を返します。`outerHTML` は `html: true` のときだけ付けます。1 件も一致しないときは、`hint` で、どこまで一致したか、ページに何があるかを知らせます。
+
+```json
+{"total":0,"returned":0,"offset":0,"results":[],"hint":"`section h2` matches 30; `a` matches 100, the first at `body > header > a`"}
+```
 
 クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付きます。`page_id` はそのまま使えます。`url` で指定しているときは、続きに移動先の URL を渡します。POST は自動で再送しません。
 

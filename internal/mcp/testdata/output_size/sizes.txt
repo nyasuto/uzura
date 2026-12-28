@@ -1,19 +1,19 @@
-tools/list: 6233
+tools/list: 6595
 article.html browse {"format":"text","reload":true}: 2319
 article.html browse {"format":"markdown","reload":true}: 2399
 article.html semantic_tree {}: 1690
-article.html query {"attribute":"href","selector":"a"}: 2712
+article.html query {"attribute":"href","selector":"a"}: 1009
 search.html browse {"format":"text","reload":true}: 2189
 search.html browse {"format":"markdown","reload":true}: 6363
 search.html semantic_tree {}: 4424
-search.html query {"attribute":"href","selector":".result__title a"}: 3109
+search.html query {"attribute":"href","selector":".result__title a"}: 1249
 form.html browse {"format":"text","reload":true}: 832
 form.html browse {"format":"markdown","reload":true}: 626
 form.html semantic_tree {}: 1275
-form.html query {"attribute":"name","selector":"input, select"}: 18656
+form.html query {"attribute":"name","selector":"input, select"}: 689
 links.html browse {"format":"text","reload":true}: 2429
 links.html browse {"format":"markdown","reload":true}: 2807
 links.html semantic_tree {}: 8917
-links.html query {"attribute":"href","selector":"section span a"}: 6459
-links.html query {"attribute":"datetime","selector":"relative-time"}: 5539
-links.html query {"selector":"section h2 a"}: 48
+links.html query {"attribute":"href","selector":"section span a"}: 1949
+links.html query {"attribute":"datetime","selector":"relative-time"}: 1669
+links.html query {"selector":"section h2 a"}: 132

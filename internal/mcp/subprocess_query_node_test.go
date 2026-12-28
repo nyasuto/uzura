@@ -1,0 +1,68 @@
+package mcp_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// TestSubprocess_QueryNode goes from the semantic tree to an attribute without
+// a CSS selector.
+func TestSubprocess_QueryNode(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<p><a href="/a">A</a><a href="/b" title="tip &lt;b&gt;">
+			B <b>bold</b></a></p><pre>x
+  y</pre><script>// one
+two()</script>`)
+	}))
+	defer ts.Close()
+
+	p := startMCP(t)
+	p.initialize(t)
+	pageID := strings.TrimPrefix(p.callTool(t, "browse", map[string]any{"url": ts.URL}).Content[0].Text, "page_id: ")
+	query := func(args map[string]any) *toolCallResult {
+		args["page_id"] = pageID
+		return p.callTool(t, "query", args)
+	}
+
+	if result := query(map[string]any{"selector": "node:1"}); !result.IsError || !strings.Contains(result.Text(), "run semantic_tree first") {
+		t.Errorf("node before semantic_tree: %+v", result)
+	}
+
+	tree := p.callTool(t, "semantic_tree", map[string]any{"page_id": pageID}).Text()
+	id := regexp.MustCompile(`\[link#(\d+)\] B bold`).FindStringSubmatch(tree)
+	if id == nil {
+		t.Fatalf("no link in the tree:\n%s", tree)
+	}
+	node := "node:" + id[1]
+
+	tests := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"node", map[string]any{"selector": node, "attribute": "title"},
+			`{"total":1,"returned":1,"offset":0,"results":[{"text":"B bold","value":"tip <b>"}]}`},
+		{"node with html", map[string]any{"selector": node, "html": true},
+			`{"total":1,"returned":1,"offset":0,"results":[{"text":"B bold","outerHTML":"<a href=\"/b\" title=\"tip <b>\">\n\t\t\tB <b>bold</b></a>"}]}`},
+		{"css has no html unless asked for", map[string]any{"selector": "a", "limit": 1},
+			`{"total":2,"returned":1,"offset":0,"results":[{"text":"A"}]}`},
+		{"code keeps its lines", map[string]any{"selector": "pre, script"},
+			`{"total":2,"returned":2,"offset":0,"results":[{"text":"x\n  y"},{"text":"// one\ntwo()"}]}`},
+		{"nothing", map[string]any{"selector": "p > b"},
+			"{\"total\":0,\"returned\":0,\"offset\":0,\"results\":[],\"hint\":\"`p` matches 1; `b` matches 1, the first at `body > p > a > b`\"}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := query(tt.args).Text()
+			if !json.Valid([]byte(got)) || got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
