@@ -88,7 +88,7 @@ type Page struct {
 	requestInterceptor RequestInterceptor
 	closeObserver      CloseObserver
 	closed             bool
-	disableScripts     bool
+	enableScripts      bool
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
 }
 
@@ -98,9 +98,10 @@ type Options struct {
 	VMOptions          []js.Option
 	NetworkObserver    NetworkObserver
 	RequestInterceptor RequestInterceptor
-	// DisableScripts turns off the scripts contained in pages. Scripts passed
-	// to the VM by the caller still work.
-	DisableScripts bool
+	// EnableScripts runs the code contained in pages: scripts and event
+	// attributes such as onclick. It is off by default. Links, forms, cookies
+	// and scripts passed to the VM by the caller work either way.
+	EnableScripts bool
 }
 
 // New creates a new Page with the given options.
@@ -110,7 +111,7 @@ func New(opts *Options) *Page {
 	var vmOpts []js.Option
 	var obs NetworkObserver
 	var intercept RequestInterceptor
-	disableScripts := false
+	enableScripts := false
 	if opts != nil {
 		if opts.Fetcher != nil {
 			f = opts.Fetcher
@@ -118,7 +119,7 @@ func New(opts *Options) *Page {
 		vmOpts = opts.VMOptions
 		obs = opts.NetworkObserver
 		intercept = opts.RequestInterceptor
-		disableScripts = opts.DisableScripts
+		enableScripts = opts.EnableScripts
 	}
 	if f == nil {
 		f = network.NewFetcher(nil)
@@ -126,6 +127,9 @@ func New(opts *Options) *Page {
 	// Page scripts log on their own; stdout belongs to the program's output
 	// (the MCP protocol, for one), so they write to stderr unless told otherwise.
 	vmOpts = append([]js.Option{js.WithWriter(os.Stderr)}, vmOpts...)
+	if !enableScripts {
+		vmOpts = append(vmOpts, js.WithoutEventAttributes())
+	}
 	id := fmt.Sprintf("page-%d", pageIDCounter.Add(1))
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Page{
@@ -136,7 +140,7 @@ func New(opts *Options) *Page {
 		vmOptions:          vmOpts,
 		networkObserver:    obs,
 		requestInterceptor: intercept,
-		disableScripts:     disableScripts,
+		enableScripts:      enableScripts,
 	}
 }
 

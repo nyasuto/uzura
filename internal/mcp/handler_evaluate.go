@@ -13,13 +13,14 @@ type EvaluateParams struct {
 	URL    string `json:"url"`
 	Script string `json:"script"`
 	Format string `json:"format,omitempty"`
+	JS     bool   `json:"js,omitempty"`
 }
 
 // EvaluateTool returns the tool definition for the evaluate tool.
 func EvaluateTool() Tool {
 	return Tool{
 		Name:        "evaluate",
-		Description: "ページ上でJavaScriptを実行して結果を返す。format=markdownでJS実行後のDOMからmarkdownを再生成",
+		Description: "ページ上でJavaScriptを実行して結果を返す。渡した script は js の指定に関係なく実行する。format=markdownでJS実行後のDOMからmarkdownを再生成",
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
@@ -35,7 +36,8 @@ func EvaluateTool() Tool {
 			"type": "string",
 			"enum": ["result", "markdown"],
 			"description": "出力形式。result=JS実行結果（デフォルト）、markdown=JS実行後のDOMからmarkdown生成"
-		}
+		},
+		` + jsProperty + `
 	},
 	"required": ["url", "script"]
 }`),
@@ -64,7 +66,8 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	p, err := session.GetOrNavigate(ctx, params.URL)
+	key := pageKey{url: params.URL, js: params.JS}
+	p, err := session.GetOrNavigate(ctx, key)
 	if err != nil {
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
@@ -81,7 +84,7 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	}
 
 	if navigated {
-		session.Moved(params.URL, p)
+		session.Moved(key, p)
 	}
 
 	// If markdown format requested, regenerate markdown from the post-JS DOM
@@ -101,7 +104,7 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 
 	text := fmt.Sprintf("%v", val)
 	if navigated {
-		text += "\n" + describeNavigation(p)
+		text += "\n" + describeNavigation(key, p)
 	}
 	return &ToolCallResult{
 		Content: []ToolContent{{Type: "text", Text: text}},

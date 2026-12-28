@@ -58,23 +58,23 @@ func parseDoc(html string) *dom.Document {
 
 func BenchmarkPageLoad_Small(b *testing.B) {
 	html := buildRealisticHTML(10)
-	benchPageLoad(b, html)
+	benchPageLoad(b, html, false)
 }
 
 func BenchmarkPageLoad_Medium(b *testing.B) {
 	html := buildRealisticHTML(100)
-	benchPageLoad(b, html)
+	benchPageLoad(b, html, false)
 }
 
 func BenchmarkPageLoad_Large(b *testing.B) {
 	html := buildRealisticHTML(1000)
-	benchPageLoad(b, html)
+	benchPageLoad(b, html, false)
 }
 
 // BenchmarkPageLoad_InlineScript covers setting up a VM and running a script.
 func BenchmarkPageLoad_InlineScript(b *testing.B) {
 	html := buildRealisticHTML(10) + `<script>document.getElementById("item-1").className = "seen";</script>`
-	benchPageLoad(b, html)
+	benchPageLoad(b, html, true)
 }
 
 // BenchmarkPageLoad_ExternalScripts covers downloading scripts. The server
@@ -84,12 +84,12 @@ func BenchmarkPageLoad_ExternalScripts(b *testing.B) {
 	for i := range 5 {
 		html += fmt.Sprintf(`<script src="/%d.js"></script>`, i)
 	}
-	benchPageLoad(b, html)
+	benchPageLoad(b, html, true)
 }
 
 const scriptLatency = 5 * time.Millisecond
 
-func benchPageLoad(b *testing.B, html string) {
+func benchPageLoad(b *testing.B, html string, scripts bool) {
 	b.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".js") {
@@ -106,7 +106,7 @@ func benchPageLoad(b *testing.B, html string) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		p := page.New(nil)
+		p := page.New(&page.Options{EnableScripts: scripts})
 		if err := p.Navigate(context.Background(), srv.URL); err != nil {
 			b.Fatal(err)
 		}

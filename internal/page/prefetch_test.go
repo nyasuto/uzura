@@ -175,7 +175,7 @@ func TestVMIsCreatedOnDemand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := serveHTML(map[string]string{"/": tt.html})
 			defer srv.Close()
-			p := New(&Options{DisableScripts: tt.disable})
+			p := New(&Options{EnableScripts: !tt.disable})
 			defer p.Close()
 			if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil {
 				t.Fatal(err)

@@ -15,13 +15,23 @@ import (
 	"github.com/nyasuto/uzura/internal/network"
 )
 
-func newPage() *Page {
-	return New(&Options{Fetcher: network.NewFetcher(&network.FetcherOptions{EnableCookies: true})})
+func newPage() *Page { return newPageWith(true) }
+
+func newPageWith(scripts bool) *Page {
+	return New(&Options{
+		Fetcher:       network.NewFetcher(&network.FetcherOptions{EnableCookies: true}),
+		EnableScripts: scripts,
+	})
 }
 
 func open(t *testing.T, url string) *Page {
 	t.Helper()
-	p := newPage()
+	return openWith(t, url, true)
+}
+
+func openWith(t *testing.T, url string, scripts bool) *Page {
+	t.Helper()
+	p := newPageWith(scripts)
 	t.Cleanup(func() { p.Close() })
 	if err := p.Navigate(context.Background(), url); err != nil {
 		t.Fatal(err)
@@ -69,13 +79,13 @@ func TestScriptsRunOnNavigate(t *testing.T) {
 		t.Errorf("plain text must not run scripts, got %q", got)
 	}
 
-	p := New(&Options{DisableScripts: true})
+	p := New(nil)
 	defer p.Close()
 	if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil {
 		t.Fatal(err)
 	}
 	if got := find(t, p, "#m").TextContent(); got != "old" {
-		t.Errorf("DisableScripts: %q, want %q", got, "old")
+		t.Errorf("by default: %q, want %q", got, "old")
 	}
 }
 
@@ -109,6 +119,12 @@ func TestScriptNavigation(t *testing.T) {
 // TestShop logs in and buys something the way a visitor does: POST, redirect,
 // cookies and relative links all have to work together.
 func TestShop(t *testing.T) {
+	for _, scripts := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scripts=%v", scripts), func(t *testing.T) { testShop(t, scripts) })
+	}
+}
+
+func testShop(t *testing.T, scripts bool) {
 	var orders []string
 	var origin, site string
 	mux := http.NewServeMux()
@@ -139,7 +155,7 @@ func TestShop(t *testing.T) {
 	defer srv.Close()
 
 	ctx := context.Background()
-	p := open(t, srv.URL+"/login")
+	p := openWith(t, srv.URL+"/login", scripts)
 	step := func(name string, navigated bool, err error, want bool) {
 		t.Helper()
 		if err != nil || navigated != want {

@@ -23,6 +23,7 @@ func runFetch() error {
 	timeout := fs.Duration("timeout", network.DefaultTimeout, "request timeout")
 	userAgent := fs.String("user-agent", network.DefaultUserAgent, "User-Agent header")
 	obeyRobots := fs.Bool("obey-robots", false, "obey robots.txt rules")
+	runScripts := fs.Bool("js", false, "run the scripts contained in the page")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -52,8 +53,9 @@ func runFetch() error {
 		console = os.Stderr
 	}
 	pg := page.New(&page.Options{
-		Fetcher:   f,
-		VMOptions: []js.Option{js.WithWriter(console)},
+		Fetcher:       f,
+		VMOptions:     []js.Option{js.WithWriter(console)},
+		EnableScripts: *runScripts,
 	})
 	if err := pg.Navigate(ctx, url); err != nil {
 		return err

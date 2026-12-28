@@ -17,6 +17,7 @@ type QueryParams struct {
 	Attribute string `json:"attribute,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
+	JS        bool   `json:"js,omitempty"`
 }
 
 // QueryResponse wraps query results with pagination info.
@@ -61,7 +62,8 @@ func QueryTool() Tool {
 		"offset": {
 			"type": "integer",
 			"description": "結果のオフセット（ページネーション用、デフォルト: 0）"
-		}
+		},
+		` + jsProperty + `
 	},
 	"required": ["url", "selector"]
 }`),
@@ -90,7 +92,8 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	p, err := session.GetOrNavigate(ctx, params.URL)
+	key := pageKey{url: params.URL, js: params.JS}
+	p, err := session.GetOrNavigate(ctx, key)
 	if err != nil {
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},

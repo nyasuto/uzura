@@ -31,6 +31,8 @@ type Options struct {
 	UserAgent string
 	Timeout   time.Duration
 	MaxPages  int
+	// EnableScripts runs the code contained in pages. See page.Options.
+	EnableScripts bool
 }
 
 // Option is a functional option for New.
@@ -50,6 +52,11 @@ func WithTimeout(d time.Duration) Option {
 // Zero means unlimited.
 func WithMaxPages(n int) Option {
 	return func(o *Options) { o.MaxPages = n }
+}
+
+// WithScripts makes all pages run the scripts they contain.
+func WithScripts() Option {
+	return func(o *Options) { o.EnableScripts = true }
 }
 
 // New creates a new Browser with the given options.

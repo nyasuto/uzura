@@ -171,6 +171,9 @@ func (b *docBinder) eventHandler(node dom.Node, name string) goja.Callable {
 		return handler
 	}
 
+	if b.vm.noEventAttrs {
+		return nil
+	}
 	el, _ := node.(*dom.Element)
 	if node == dom.Node(b.window) {
 		el = b.doc.Body() // <body onload="..."> belongs to the window

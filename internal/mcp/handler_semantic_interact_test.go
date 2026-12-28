@@ -35,7 +35,7 @@ func TestSemanticTreeThenInteract(t *testing.T) {
 	RegisterInteractTool(s)
 
 	// Step 1: Get semantic tree to discover NodeIDs
-	stArgs := fmt.Sprintf(`{"url":%q}`, ts.URL)
+	stArgs := fmt.Sprintf(`{"url":%q,"js":true}`, ts.URL)
 	_, stResult := callTool(s, "semantic_tree", stArgs)
 	if stResult == nil {
 		t.Fatal("expected semantic_tree result")
@@ -59,7 +59,7 @@ func TestSemanticTreeThenInteract(t *testing.T) {
 	}
 
 	// Step 2: Fill the email field using node:N selector
-	fillArgs := fmt.Sprintf(`{"url":%q,"selector":"node:%d","action":"fill","value":"test@example.com"}`, ts.URL, textboxID)
+	fillArgs := fmt.Sprintf(`{"url":%q,"selector":"node:%d","action":"fill","value":"test@example.com","js":true}`, ts.URL, textboxID)
 	_, fillResult := callTool(s, "interact", fillArgs)
 	if fillResult == nil {
 		t.Fatal("expected fill result")
@@ -72,7 +72,7 @@ func TestSemanticTreeThenInteract(t *testing.T) {
 	}
 
 	// Step 3: Click the button using node:N selector
-	clickArgs := fmt.Sprintf(`{"url":%q,"selector":"node:%d","action":"click"}`, ts.URL, buttonID)
+	clickArgs := fmt.Sprintf(`{"url":%q,"selector":"node:%d","action":"click","js":true}`, ts.URL, buttonID)
 	_, clickResult := callTool(s, "interact", clickArgs)
 	if clickResult == nil {
 		t.Fatal("expected click result")
@@ -106,6 +106,39 @@ func TestInteractNodeSelectorWithoutSemanticTree(t *testing.T) {
 	}
 	if !strings.Contains(result.Content[0].Text, "run semantic_tree first") {
 		t.Errorf("error message should mention semantic_tree, got: %s", result.Content[0].Text)
+	}
+}
+
+// NodeIDs of one page must not select elements of another one.
+func TestInteractNodeSelectorOfOtherPage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><body><button>Click</button></body></html>`)
+	}))
+	defer ts.Close()
+
+	s := NewServer()
+	RegisterInteractTool(s)
+	RegisterSemanticTreeTool(s)
+	_, tree := callTool(s, "semantic_tree", fmt.Sprintf(`{"url":%q,"js":true}`, ts.URL+"/a"))
+	id := extractNodeID(t, tree.Content[0].Text, "button")
+
+	tests := []struct {
+		name, path string
+		js         bool
+		wantErr    bool
+	}{
+		{"same page", "/a", true, false},
+		{"same URL, static", "/a", false, true},
+		{"other URL", "/b", true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := fmt.Sprintf(`{"url":%q,"selector":"node:%d","action":"click","js":%v}`, ts.URL+tt.path, id, tt.js)
+			if _, result := callTool(s, "interact", args); result.IsError != tt.wantErr {
+				t.Errorf("error = %v, want %v: %s", result.IsError, tt.wantErr, result.Content[0].Text)
+			}
+		})
 	}
 }
 

@@ -17,6 +17,7 @@ type InteractParams struct {
 	Selector string `json:"selector"`
 	Action   string `json:"action"`
 	Value    string `json:"value,omitempty"`
+	JS       bool   `json:"js,omitempty"`
 }
 
 // InteractTool returns the tool definition for the interact tool.
@@ -43,7 +44,8 @@ func InteractTool() Tool {
 		"value": {
 			"type": "string",
 			"description": "fill時の入力値"
-		}
+		},
+		` + jsProperty + `
 	},
 	"required": ["url", "selector", "action"]
 }`),
@@ -77,7 +79,8 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	p, err := session.GetOrNavigate(ctx, params.URL)
+	key := pageKey{url: params.URL, js: params.JS}
+	p, err := session.GetOrNavigate(ctx, key)
 	if err != nil {
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
@@ -97,10 +100,10 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 
 	// Support "node:N" syntax for semantic tree NodeID-based selection
 	if nodeID, ok := parseNodeSelector(params.Selector); ok {
-		el = session.GetNodeByID(nodeID)
+		el = session.GetNodeByID(p, nodeID)
 		if el == nil {
 			return &ToolCallResult{
-				Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("no element for node ID: %d (run semantic_tree first)", nodeID)}},
+				Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("no element for node ID: %d (run semantic_tree first, with the same url and js)", nodeID)}},
 				IsError: true,
 			}, nil
 		}
@@ -141,8 +144,8 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		}, nil
 	}
 	if navigated {
-		session.Moved(params.URL, p)
-		done += "\n" + describeNavigation(p)
+		session.Moved(key, p)
+		done += "\n" + describeNavigation(key, p)
 	} else if params.Action == "submit" {
 		done = "not submitted: the page handled or canceled the submission"
 	}
@@ -151,14 +154,18 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	}, nil
 }
 
-// describeNavigation tells the caller where the page went. The URL is the one
-// to pass to the next tool call.
-func describeNavigation(p *page.Page) string {
+// describeNavigation tells the caller where the page opened as key went. The
+// URL, and js if it is listed, are to be passed to the next tool call.
+func describeNavigation(key pageKey, p *page.Page) string {
 	title := ""
 	if doc := p.Document(); doc != nil {
 		title = strings.TrimSpace(doc.Title())
 	}
-	return fmt.Sprintf("navigated: %s\nstatus: %d\ntitle: %s", p.URL(), p.ResponseStatusCode(), title)
+	js := ""
+	if key.js {
+		js = "\njs: true"
+	}
+	return fmt.Sprintf("navigated: %s%s\nstatus: %d\ntitle: %s", p.URL(), js, p.ResponseStatusCode(), title)
 }
 
 // parseNodeSelector parses a "node:N" selector and returns the NodeID.

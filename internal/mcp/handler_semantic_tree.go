@@ -13,6 +13,7 @@ import (
 type SemanticTreeParams struct {
 	URL      string `json:"url"`
 	MaxDepth int    `json:"max_depth,omitempty"`
+	JS       bool   `json:"js,omitempty"`
 }
 
 // SemanticTreeTool returns the tool definition for semantic_tree.
@@ -31,7 +32,8 @@ func SemanticTreeTool() Tool {
 					"type": "integer",
 					"default": 10,
 					"description": "ツリーの最大深さ"
-				}
+				},
+				` + jsProperty + `
 			},
 			"required": ["url"]
 		}`),
@@ -61,7 +63,8 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	p, err := session.GetOrNavigate(ctx, params.URL)
+	key := pageKey{url: params.URL, js: params.JS}
+	p, err := session.GetOrNavigate(ctx, key)
 	if err != nil {
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
@@ -82,7 +85,7 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 	nodes = semantic.CompressTree(builder, nodes, params.MaxDepth)
 
 	// Store NodeMap in session for interact tool to use
-	session.SetNodeMap(builder.NodeMap)
+	session.SetNodeMap(p, builder.NodeMap)
 
 	var sb strings.Builder
 	for _, n := range nodes {

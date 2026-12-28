@@ -5,9 +5,20 @@
 
 最終確認: 2026-12-28（`main` の `b69b774` で動作とコードを確認）
 
-## 判断待ち
+## 決まっていること
 
-- **ページの script を既定で実行するか。** 2026-07-15 の判断（[#68](https://github.com/nyasuto/uzura/pull/68)、[#32](https://github.com/nyasuto/uzura/issues/32)）は「既定は静的、JS 実行は opt-in」。2026-12-28 の [#91](https://github.com/nyasuto/uzura/pull/91) からは既定で実行している。どちらに寄せるかで #32 の作り方も変わる。
+- **軸**: pure Go で組み込める、トークン効率の良い抽出エンジン。リンクとフォームで行動できる。
+- **ページの script は既定で実行しない。** 必要なときだけ、MCP の `js` や CLI の `--js` で指定する（2026-12-28 に決定。2026-07-15 の [#32](https://github.com/nyasuto/uzura/issues/32) の判断と同じ）。互換性テストの 30 サイトで、JavaScript の実行によって本文が変わったのは 1 サイトの 1 行だけだった。追加の時間は中央値 0.17 秒で、8 サイトでは 1 秒を超えた。
+
+進める順:
+
+1. `js` を指定したとき、ページの script が起こした LAN 宛ての通信を既定で止める。呼び出し側が指定した URL と、`interact` によるクリックや送信は止めない
+2. ページを読めないとき、その理由を返す
+3. `page_id`（[#33](https://github.com/nyasuto/uzura/issues/33)）
+4. 出力の削減（[#34](https://github.com/nyasuto/uzura/issues/34)、[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
+5. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
+
+#32 の Web API の追加は、これらより後にする。
 
 ## Issue の現状
 
@@ -15,13 +26,13 @@
 
 | Issue | 優先度 | `main` での状況 |
 |---|---|---|
-| [#33](https://github.com/nyasuto/uzura/issues/33) `page_id` によるセッション | high | 一部済み。クリックや送信による移動の追従と、ページ単位の Cookie は #91 で対応。`page_id`、寿命の管理、上限数は未着手で、ページは URL をキーに保持し続ける |
+| [#33](https://github.com/nyasuto/uzura/issues/33) `page_id` によるセッション | high | 一部済み。クリックや送信による移動の追従と、ページ単位の Cookie は #91 で対応。`page_id`、寿命の管理、上限数は未着手で、ページは URL と `js` の有無をキーに保持し続ける |
 | [#34](https://github.com/nyasuto/uzura/issues/34) text 出力の空白と option | medium | 未着手。連続した空行と、全 option の文字列がそのまま出る |
 | [#35](https://github.com/nyasuto/uzura/issues/35) query 0 件時のヒント | medium | 未着手。`total: 0` だけを返す |
 | [#36](https://github.com/nyasuto/uzura/issues/36) `search` ツール | medium | 未着手 |
 | [#37](https://github.com/nyasuto/uzura/issues/37) interact のアクション | medium | 一部済み。`submit` と、クリックによる checkbox / radio の切り替えは #91 で対応。`select`、`check` / `uncheck`、`press`、`hover` は未着手 |
 | [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある |
-| [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない |
+| [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない。使えるのは `js` を指定したときだけになる |
 | [#39](https://github.com/nyasuto/uzura/issues/39) 操作レシピ | low | 未着手。#33 が先 |
 | [#40](https://github.com/nyasuto/uzura/issues/40) トークン効率の計測 | low | 未着手 |
 | [#41](https://github.com/nyasuto/uzura/issues/41) NodeID で query | low | 未着手。NodeID は `interact` の `node:N` でだけ使える |
