@@ -119,7 +119,6 @@ func TestInteract_MissingParams(t *testing.T) {
 		name string
 		args string
 	}{
-		{"missing url", `{"selector":"p","action":"click"}`},
 		{"missing selector", `{"url":"http://example.com","action":"click"}`},
 		{"missing action", `{"url":"http://example.com","selector":"p"}`},
 	}

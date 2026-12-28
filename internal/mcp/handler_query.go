@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/nyasuto/uzura/internal/dom"
 )
@@ -12,12 +11,11 @@ const defaultQueryLimit = 100
 
 // QueryParams represents the arguments for the query tool.
 type QueryParams struct {
-	URL       string `json:"url"`
+	PageRef
 	Selector  string `json:"selector"`
 	Attribute string `json:"attribute,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
-	JS        bool   `json:"js,omitempty"`
 }
 
 // QueryResponse wraps query results with pagination info.
@@ -43,10 +41,7 @@ func QueryTool() Tool {
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
-		"url": {
-			"type": "string",
-			"description": "対象ページのURL"
-		},
+		` + pageProperties + `,
 		"selector": {
 			"type": "string",
 			"description": "CSSセレクター"
@@ -62,10 +57,9 @@ func QueryTool() Tool {
 		"offset": {
 			"type": "integer",
 			"description": "結果のオフセット（ページネーション用、デフォルト: 0）"
-		},
-		` + jsProperty + `
+		}
 	},
-	"required": ["url", "selector"]
+	"required": ["selector"]
 }`),
 	}
 }
@@ -82,9 +76,6 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if params.URL == "" {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: "url is required"}
-	}
 	if params.Selector == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "selector is required"}
 	}
@@ -92,29 +83,19 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
 
-	key := pageKey{url: params.URL, js: params.JS}
-	p, err := session.GetOrNavigate(ctx, key)
+	p, err := session.Open(ctx, params.PageRef)
 	if err != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
-			IsError: true,
-		}, nil
+		return errorResult("error: %s", err), nil
 	}
 
 	doc := p.Document()
 	if doc == nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: "error: no document loaded"}},
-			IsError: true,
-		}, nil
+		return errorResult("error: no document loaded"), nil
 	}
 
 	elements, err := doc.DocumentElement().QuerySelectorAll(params.Selector)
 	if err != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("selector error: %s", err)}},
-			IsError: true,
-		}, nil
+		return errorResult("selector error: %s", err), nil
 	}
 
 	total := len(elements)
@@ -160,11 +141,8 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 
 	data, err := json.Marshal(resp)
 	if err != nil {
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("marshal error: %s", err)}},
-			IsError: true,
-		}, nil
+		return errorResult("marshal error: %s", err), nil
 	}
 
-	return contentResult(openNotice(key, p), string(data)), nil
+	return contentResult(openNotice(params.PageRef, p), string(data)), nil
 }

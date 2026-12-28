@@ -84,6 +84,13 @@ func TestSubprocess_Notice(t *testing.T) {
 				if len(result.Content) == 2 {
 					notice, body = body, result.Content[1].Text
 				}
+				if tool == "browse" { // only browse returns the ID of the page
+					id, rest, _ := strings.Cut(notice, "\n")
+					if !strings.HasPrefix(id, "page_id: ") {
+						t.Errorf("browse returned no page ID: %q", notice)
+					}
+					notice = rest
+				}
 				if notice != tt.notice {
 					t.Errorf("%s: notice %q, want %q", tool, notice, tt.notice)
 				}

@@ -136,17 +136,6 @@ func TestSemanticTree_EmptyPage(t *testing.T) {
 	}
 }
 
-func TestSemanticTree_MissingURL(t *testing.T) {
-	s := NewServer()
-	RegisterSemanticTreeTool(s)
-
-	resp, _ := callTool(s, "semantic_tree", `{}`)
-
-	if resp.Error == nil {
-		t.Fatal("expected error for missing URL")
-	}
-}
-
 func TestSemanticTree_SPADynamicContent(t *testing.T) {
 	// SPA scenario: initial HTML is a shell, JS dynamically builds the content
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -124,7 +124,7 @@ func TestSubprocess_StaticByDefault(t *testing.T) {
 	}
 }
 
-func TestSubprocess_EveryToolTakesJS(t *testing.T) {
+func TestSubprocess_EveryToolTakesPageIDAndJS(t *testing.T) {
 	p := startMCP(t)
 	p.initialize(t)
 	resp, err := p.sendRequest("tools/list", nil)
@@ -146,10 +146,16 @@ func TestSubprocess_EveryToolTakesJS(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 5 {
-		t.Errorf("%d tools, want 5", len(list.Tools))
+	if len(list.Tools) != 6 {
+		t.Errorf("%d tools, want 6", len(list.Tools))
 	}
 	for _, tool := range list.Tools {
+		if id := tool.InputSchema.Properties["page_id"]; id.Type != "string" {
+			t.Errorf("%s: page_id = %+v, want a string", tool.Name, id)
+		}
+		if tool.Name == "close_page" {
+			continue // the only one that does not open pages
+		}
 		if js := tool.InputSchema.Properties["js"]; js.Type != "boolean" || js.Default != false {
 			t.Errorf("%s: js = %+v, want an optional boolean that is false by default", tool.Name, js)
 		}

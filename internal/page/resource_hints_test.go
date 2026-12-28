@@ -67,7 +67,10 @@ func TestExtractResourceURLsEmpty(t *testing.T) {
 	}
 }
 
-func TestNavigateRefererHeader(t *testing.T) {
+// TestNavigateSendsNoReferer checks that a URL chosen by the caller is
+// requested without saying where the page was. Links and forms do say it, see
+// TestCrossSiteFormIsLabeled.
+func TestNavigateSendsNoReferer(t *testing.T) {
 	var mu sync.Mutex
 	requests := make(map[string]http.Header)
 
@@ -96,7 +99,7 @@ func TestNavigateRefererHeader(t *testing.T) {
 		t.Errorf("first navigation should have no Referer, got %q", referer)
 	}
 
-	// Second navigation: Referer should be set to previous URL.
+	// Second navigation: the page has a previous URL now.
 	if err := p.Navigate(context.Background(), srv.URL+"/page2"); err != nil {
 		t.Fatal(err)
 	}
@@ -105,9 +108,11 @@ func TestNavigateRefererHeader(t *testing.T) {
 	mu.Lock()
 	page2Headers := requests["/page2"]
 	mu.Unlock()
-	expectedReferer := srv.URL + "/page1"
-	if referer := page2Headers.Get("Referer"); referer != expectedReferer {
-		t.Errorf("Referer = %q, want %q", referer, expectedReferer)
+	if page2Headers == nil {
+		t.Fatal("no second request")
+	}
+	if referer := page2Headers.Get("Referer"); referer != "" {
+		t.Errorf("Referer = %q, want none", referer)
 	}
 }
 
