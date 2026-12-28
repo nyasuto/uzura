@@ -8,7 +8,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -119,5 +121,45 @@ func TestInterceptedScriptAndLAN(t *testing.T) {
 	}
 	if hits := lan.requests(); !slices.Equal(hits, []string{"GET/chosen.js"}) {
 		t.Errorf("private server got %v", hits)
+	}
+}
+
+// A navigation that does not say who asked for it is restricted, with and
+// without scripts.
+func TestUnmarkedNavigationCannotReachLAN(t *testing.T) {
+	for _, scripts := range []bool{false, true} {
+		lan := newPathLog(t, func(http.ResponseWriter, *http.Request) {})
+		public := newPathLog(t, func(http.ResponseWriter, *http.Request) {})
+		p := New(&Options{Fetcher: privateFetcher(lan.Server), EnableScripts: scripts})
+		t.Cleanup(func() { p.Close() })
+		if err := p.Navigate(context.Background(), public.URL+"/"); err != nil {
+			t.Fatal(err)
+		}
+		moved, err := p.navigate(context.Background(), &js.Navigation{Method: http.MethodGet, URL: lan.URL + "/x"}, p.URL())
+		if hits := lan.requests(); moved || err != nil || len(hits) > 0 {
+			t.Errorf("scripts %v: moved = %v, err = %v, private server got %v", scripts, moved, err, hits)
+		}
+	}
+}
+
+func TestClosingPageStopsResourceHints(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	srv := newPathLog(t, func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/favicon.ico" {
+			close(started)
+			<-r.Context().Done()
+			close(stopped)
+		}
+	})
+	p := New(nil)
+	if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	p.Close()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Error("the favicon request outlived the page")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
+	"github.com/nyasuto/uzura/internal/origin"
 )
 
 const (
@@ -217,9 +218,8 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 // response came from a private address.
 func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (resp *http.Response, private bool, err error) {
 	fetcher := p.fetcher
-	// Without page scripts, or if an interceptor chose the target, it is the
-	// caller who wants to go there.
-	if !nav.ByCaller && p.enableScripts && target == nav.URL {
+	// If an interceptor chose the target, it is the caller who wants to go there.
+	if !nav.ByCaller && target == nav.URL {
 		p.mu.Lock()
 		fetcher = p.pageFetcher(p.private)
 		p.mu.Unlock()
@@ -238,7 +238,7 @@ func originOf(raw string) string {
 	if err != nil {
 		return "null"
 	}
-	return js.Origin(u)
+	return origin.Of(u)
 }
 
 func isHTML(mimeType string) bool {

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+
+	"github.com/nyasuto/uzura/internal/origin"
 )
 
 // Navigation is a page load requested by a link, a form or a script.
@@ -156,7 +158,7 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		"host":     func(u *url.URL) string { return u.Host },
 		"hostname": func(u *url.URL) string { return u.Hostname() },
 		"port":     func(u *url.URL) string { return u.Port() },
-		"origin":   Origin,
+		"origin":   origin.Of,
 		"search":   func(u *url.URL) string { return withPrefix("?", u.RawQuery) },
 		"hash":     func(u *url.URL) string { return withPrefix("#", u.EscapedFragment()) },
 		"pathname": func(u *url.URL) string {
@@ -181,12 +183,4 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		_ = obj.DefineAccessorProperty("location", get, rt.ToValue(assign), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	_ = document.DefineAccessorProperty("URL", href, nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-}
-
-// Origin returns the origin of a URL, or "null" if it has none.
-func Origin(u *url.URL) string {
-	if u.Host == "" {
-		return "null"
-	}
-	return u.Scheme + "://" + u.Host
 }

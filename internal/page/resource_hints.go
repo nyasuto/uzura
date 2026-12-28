@@ -9,7 +9,8 @@ import (
 // sendResourceHints requests favicon.ico and pre-extracted sub-resource URLs
 // (CSS/JS) of d. Resource URLs must be extracted before calling this method to
 // avoid racing with JS DOM mutations. ctx is that of the page, not of the
-// navigation: hints go on after the load but end when the page is closed.
+// navigation: hints go on after the load but end when the page is closed. The
+// request interceptor does not see them, because no response is used.
 func (p *Page) sendResourceHints(ctx context.Context, d *document, resourceURLs []string) {
 	// The page chose these URLs, whether or not its scripts run.
 	fetcher := p.pageFetcher(d.private)

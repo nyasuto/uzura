@@ -14,9 +14,9 @@ var (
 	// ErrTooManyRedirects indicates the redirect limit was exceeded.
 	ErrTooManyRedirects = errors.New("too many redirects")
 
-	// ErrPrivateAddress indicates that a page script tried to reach an address
-	// that is not on the public internet.
-	ErrPrivateAddress = errors.New("page scripts may not reach private addresses")
+	// ErrPrivateAddress indicates that a page tried, on its own, to reach an
+	// address that is not on the public internet.
+	ErrPrivateAddress = errors.New("public pages may not reach private addresses")
 
 	// ErrBodyTooLarge indicates a response body exceeded the size limit.
 	ErrBodyTooLarge = errors.New("response body too large")

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"strings"
 	"testing"
@@ -50,37 +51,88 @@ func TestIsPrivateAddr(t *testing.T) {
 		{"64:ff9b::808:808", false}, // 8.8.8.8 through NAT64
 	}
 	for _, tt := range tests {
-		if got := IsPrivateAddr(netip.MustParseAddr(tt.addr)); got != tt.want {
-			t.Errorf("IsPrivateAddr(%s) = %v, want %v", tt.addr, got, tt.want)
+		if got := isPrivateAddr(normalize(netip.MustParseAddr(tt.addr))); got != tt.want {
+			t.Errorf("isPrivateAddr(%s) = %v, want %v", tt.addr, got, tt.want)
 		}
 	}
 }
 
-func TestNextTo(t *testing.T) {
+// withOwnAddrs returns a Fetcher with the default rules on a machine that has
+// these addresses.
+func withOwnAddrs(t *testing.T, cidrs ...string) *Fetcher {
+	t.Helper()
 	var own []net.Addr
-	for _, cidr := range []string{"127.0.0.1/8", "203.0.113.7/24", "2001:db8:1:2::7/128", "fe80::1/64"} {
+	for _, cidr := range cidrs {
 		ip, n, err := net.ParseCIDR(cidr)
 		if err != nil {
 			t.Fatal(err)
 		}
 		own = append(own, &net.IPNet{IP: ip, Mask: n.Mask})
 	}
+	f := NewFetcher(nil)
+	f.ownAddrs = func() ([]net.Addr, error) { return own, nil }
+	return f
+}
+
+func TestOwnPublicAddresses(t *testing.T) {
+	f := withOwnAddrs(t, "127.0.0.1/8", "203.0.113.7/24", "2001:db8:1:2::7/128", "fe80::1/64")
 	tests := []struct {
-		addr string
-		want bool
+		addr        string
+		mayNotReach bool
+		trustedHome bool
 	}{
-		{"203.0.113.7", true},
-		{"::ffff:203.0.113.7", true},
-		{"203.0.113.8", false}, // a stranger at the same hosting company
-		{"2001:db8:1:2::7", true},
-		{"2001:db8:1:2:aaaa::1", true}, // another device at home
-		{"2001:db8:1:3::7", false},
-		{"8.8.8.8", false},
+		{"127.0.0.1", true, true},
+		{"203.0.113.7", true, true},
+		{"::ffff:203.0.113.7", true, true},
+		{"64:ff9b::203.0.113.7", true, true}, // through NAT64
+		{"2001:db8:1:2::7", true, true},
+		{"2001:db8:1:2:aaaa::1", true, false}, // a device at home, or a stranger
+		{"203.0.113.8", false, false},         // a stranger at the same hosting company
+		{"2001:db8:1:3::7", false, false},
+		{"8.8.8.8", false, false},
 	}
 	for _, tt := range tests {
-		if got := nextTo(netip.MustParseAddr(tt.addr), own); got != tt.want {
-			t.Errorf("nextTo(%s) = %v, want %v", tt.addr, got, tt.want)
+		ap := netip.AddrPortFrom(netip.MustParseAddr(tt.addr), 80)
+		if got := f.mayNotReach(ap); got != tt.mayNotReach {
+			t.Errorf("mayNotReach(%s) = %v, want %v", tt.addr, got, tt.mayNotReach)
 		}
+		if got := f.isTrustedHome(ap); got != tt.trustedHome {
+			t.Errorf("isTrustedHome(%s) = %v, want %v", tt.addr, got, tt.trustedHome)
+		}
+	}
+
+	// The address is rejected before anything is sent.
+	if _, err := f.PublicOnly().Fetch("http://203.0.113.7/"); !errors.Is(err, uzerr.ErrPrivateAddress) {
+		t.Errorf("err = %v, want ErrPrivateAddress", err)
+	}
+}
+
+// connFrom is a connection whose other end has a given address.
+type connFrom struct {
+	net.Conn
+	addr netip.AddrPort
+}
+
+func (c connFrom) RemoteAddr() net.Addr { return net.TCPAddrFromAddrPort(c.addr) }
+
+// The page of a neighbor is as restricted as any other, although no page may
+// reach the neighbor.
+func TestTraceServerDoesNotTrustNeighbors(t *testing.T) {
+	f := withOwnAddrs(t, "2001:db8:1:2::7/64")
+	for addr, want := range map[string]bool{"[2001:db8:1:2::7]:80": true, "[2001:db8:1:2::8]:80": false} {
+		ctx, private := f.TraceServer(context.Background())
+		conn := connFrom{addr: netip.MustParseAddrPort(addr)}
+		httptrace.ContextClientTrace(ctx).GotConn(httptrace.GotConnInfo{Conn: conn})
+		if got := private(); got != want {
+			t.Errorf("page from %s: private = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+func TestOwnAddressesByDefault(t *testing.T) {
+	addrs, err := NewFetcher(nil).ownAddrs()
+	if err != nil || len(addrs) == 0 {
+		t.Errorf("own addresses = %v, err = %v", addrs, err)
 	}
 }
 
