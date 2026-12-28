@@ -8,77 +8,106 @@ import (
 	"github.com/dop251/goja"
 )
 
-type timerEntry struct {
-	id       int
-	callback goja.Callable
-	fireAt   time.Time
-	interval time.Duration
-	cleared  bool
-	index    int
-}
-
-type timerHeap []*timerEntry
-
-func (h timerHeap) Len() int           { return len(h) }
-func (h timerHeap) Less(i, j int) bool { return h[i].fireAt.Before(h[j].fireAt) }
-
-func (h timerHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].index = i
-	h[j].index = j
-}
-
-func (h *timerHeap) Push(x interface{}) {
-	e, _ := x.(*timerEntry)
-	e.index = len(*h)
-	*h = append(*h, e)
-}
-
-func (h *timerHeap) Pop() interface{} {
-	old := *h
-	n := len(old)
-	e := old[n-1]
-	old[n-1] = nil
-	e.index = -1
-	*h = old[:n-1]
-	return e
-}
-
+// eventLoop queues the page code that runs later: timers, and tasks that
+// deliver the results of network requests. Its methods are safe for concurrent
+// use, but callbacks and tasks must run on the goroutine that owns the VM.
 type eventLoop struct {
-	mu     sync.Mutex
-	timers timerHeap
-	nextID int
-	byID   map[int]*timerEntry
+	mu      sync.Mutex
+	timers  timerHeap
+	nextID  int
+	byID    map[int]*timerEntry
+	tasks   []func()
+	pending int           // requests whose result has not been queued yet
+	changed chan struct{} // closed, and replaced, when there is something new
 }
 
 func newEventLoop() *eventLoop {
 	return &eventLoop{
-		byID: make(map[int]*timerEntry),
+		byID:    make(map[int]*timerEntry),
+		changed: make(chan struct{}),
 	}
 }
 
-func (el *eventLoop) setTimeout(cb goja.Callable, delay time.Duration) int {
+// notifyLocked wakes everyone who waits on watch. The caller holds el.mu.
+func (el *eventLoop) notifyLocked() {
+	close(el.changed)
+	el.changed = make(chan struct{})
+}
+
+func (el *eventLoop) notify() {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	el.notifyLocked()
+}
+
+// watch returns a channel that is closed at the next change. Take it before
+// looking at the queue, so that no change is missed in between.
+func (el *eventLoop) watch() <-chan struct{} {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	return el.changed
+}
+
+// begin announces a request whose result will arrive through finish.
+func (el *eventLoop) begin() {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	el.pending++
+}
+
+// finish queues the task that delivers the result of a request.
+func (el *eventLoop) finish(task func()) {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	el.pending--
+	el.tasks = append(el.tasks, task)
+	el.notifyLocked()
+}
+
+// post queues a task.
+func (el *eventLoop) post(task func()) {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	el.tasks = append(el.tasks, task)
+	el.notifyLocked()
+}
+
+// nextTask removes and returns the oldest task, or nil.
+func (el *eventLoop) nextTask() func() {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	if len(el.tasks) == 0 {
+		return nil
+	}
+	task := el.tasks[0]
+	el.tasks[0] = nil
+	el.tasks = el.tasks[1:]
+	return task
+}
+
+// idle reports whether nothing can run any more without outside help.
+func (el *eventLoop) idle() bool {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	return el.pending == 0 && len(el.tasks) == 0 && len(el.byID) == 0
+}
+
+// waiting reports whether the result of a request is still to come.
+func (el *eventLoop) waiting() bool {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	return el.pending > 0
+}
+
+func (el *eventLoop) addTimer(cb goja.Callable, args []goja.Value, delay, interval time.Duration) int {
 	el.mu.Lock()
 	defer el.mu.Unlock()
 	el.nextID++
 	entry := &timerEntry{
 		id:       el.nextID,
 		callback: cb,
+		args:     args,
 		fireAt:   time.Now().Add(delay),
-	}
-	heap.Push(&el.timers, entry)
-	el.byID[entry.id] = entry
-	return entry.id
-}
-
-func (el *eventLoop) setInterval(cb goja.Callable, interval time.Duration) int {
-	el.mu.Lock()
-	defer el.mu.Unlock()
-	el.nextID++
-	entry := &timerEntry{
-		id:       el.nextID,
-		callback: cb,
-		fireAt:   time.Now().Add(interval),
 		interval: interval,
 	}
 	heap.Push(&el.timers, entry)
@@ -95,14 +124,14 @@ func (el *eventLoop) clearTimer(id int) {
 	}
 }
 
-// next returns the earliest live timer if it is due by deadline, or nil.
-func (el *eventLoop) next(deadline time.Time) *timerEntry {
+// first returns the earliest live timer, or nil.
+func (el *eventLoop) first() *timerEntry {
 	el.mu.Lock()
 	defer el.mu.Unlock()
 	for el.timers.Len() > 0 && el.timers[0].cleared {
 		heap.Pop(&el.timers)
 	}
-	if el.timers.Len() == 0 || el.timers[0].fireAt.After(deadline) {
+	if el.timers.Len() == 0 {
 		return nil
 	}
 	return el.timers[0]
@@ -129,90 +158,35 @@ func (el *eventLoop) rearm(entry *timerEntry) {
 	}
 }
 
-// run processes all pending timers until none remain.
-func (el *eventLoop) run(runtime *goja.Runtime) {
-	for {
-		el.mu.Lock()
-		if el.timers.Len() == 0 {
-			el.mu.Unlock()
-			return
-		}
-		entry := el.timers[0]
-		if entry.cleared {
-			heap.Pop(&el.timers)
-			el.mu.Unlock()
-			continue
-		}
-
-		now := time.Now()
-		if entry.fireAt.After(now) {
-			wait := entry.fireAt.Sub(now)
-			el.mu.Unlock()
-			time.Sleep(wait)
-			continue
-		}
-
-		heap.Pop(&el.timers)
-		cb := entry.callback
-		isInterval := entry.interval > 0
-		el.mu.Unlock()
-
-		_, _ = cb(goja.Undefined())
-
-		if isInterval {
-			el.mu.Lock()
-			if !entry.cleared {
-				entry.fireAt = time.Now().Add(entry.interval)
-				heap.Push(&el.timers, entry)
-			}
-			el.mu.Unlock()
-		}
-
-		// Check if runtime context is still valid
-		_ = runtime
-	}
-}
-
 func (vm *VM) setupTimers() {
 	el := newEventLoop()
 	vm.loop = el
 
-	_ = vm.runtime.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
-		cb, ok := goja.AssertFunction(call.Argument(0))
-		if !ok {
-			panic(vm.runtime.NewTypeError("setTimeout: callback is not a function"))
+	schedule := func(name string, repeat bool) func(goja.FunctionCall) goja.Value {
+		return func(call goja.FunctionCall) goja.Value {
+			cb, ok := goja.AssertFunction(call.Argument(0))
+			if !ok {
+				panic(vm.runtime.NewTypeError("%s: callback is not a function", name))
+			}
+			delay := time.Duration(max(call.Argument(1).ToInteger(), 0)) * time.Millisecond
+			interval := time.Duration(0)
+			if repeat {
+				delay = max(delay, time.Millisecond)
+				interval = delay
+			}
+			var args []goja.Value
+			if len(call.Arguments) > 2 {
+				args = append(args, call.Arguments[2:]...)
+			}
+			return vm.runtime.ToValue(el.addTimer(cb, args, delay, interval))
 		}
-		delay := time.Duration(call.Argument(1).ToInteger()) * time.Millisecond
-		id := el.setTimeout(cb, delay)
-		return vm.runtime.ToValue(id)
-	})
-
-	_ = vm.runtime.Set("clearTimeout", func(call goja.FunctionCall) goja.Value {
-		id := int(call.Argument(0).ToInteger())
-		el.clearTimer(id)
-		return goja.Undefined()
-	})
-
-	_ = vm.runtime.Set("setInterval", func(call goja.FunctionCall) goja.Value {
-		cb, ok := goja.AssertFunction(call.Argument(0))
-		if !ok {
-			panic(vm.runtime.NewTypeError("setInterval: callback is not a function"))
-		}
-		interval := time.Duration(max(call.Argument(1).ToInteger(), 1)) * time.Millisecond
-		id := el.setInterval(cb, interval)
-		return vm.runtime.ToValue(id)
-	})
-
-	_ = vm.runtime.Set("clearInterval", func(call goja.FunctionCall) goja.Value {
-		id := int(call.Argument(0).ToInteger())
-		el.clearTimer(id)
-		return goja.Undefined()
-	})
-}
-
-// RunEventLoop processes all pending timers and callbacks until the queue is empty.
-func (vm *VM) RunEventLoop() {
-	if vm.loop != nil {
-		vm.loop.run(vm.runtime)
 	}
+	clearTimer := func(call goja.FunctionCall) goja.Value {
+		el.clearTimer(int(call.Argument(0).ToInteger()))
+		return goja.Undefined()
+	}
+	_ = vm.runtime.Set("setTimeout", schedule("setTimeout", false))
+	_ = vm.runtime.Set("setInterval", schedule("setInterval", true))
+	_ = vm.runtime.Set("clearTimeout", clearTimer)
+	_ = vm.runtime.Set("clearInterval", clearTimer)
 }

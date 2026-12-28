@@ -28,6 +28,13 @@ type VM struct {
 	binder     *docBinder      // set by BindDocument
 	pageURL    *url.URL        // URL of the bound document
 	pendingNav *Navigation     // navigation requested by the page
+
+	client  HTTPClient         // sends the requests of scripts, may be nil
+	slots   chan struct{}      // limits the requests that run at a time
+	life    context.Context    // ends with Close
+	endLife context.CancelFunc // see Close
+
+	local, session *Storage // see SetStorage
 }
 
 // Option configures a VM.
@@ -64,9 +71,15 @@ func (vm *VM) init() {
 	vm.runtime.SetMaxCallStackSize(maxCallStackSize)
 	vm.binder = nil
 	vm.pendingNav = nil
+	if vm.endLife != nil {
+		vm.endLife()
+	}
+	vm.life, vm.endLife = context.WithCancel(context.Background())
+	vm.slots = make(chan struct{}, maxParallelRequests)
 	vm.setupGlobals()
 	vm.setupConsole()
 	vm.setupTimers()
+	vm.setupWebAPI()
 }
 
 func (vm *VM) setupGlobals() {

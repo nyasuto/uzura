@@ -103,7 +103,9 @@ func (vm *VM) requestNavigation(nav *Navigation) {
 		return
 	}
 	if nav.Method == http.MethodGet && strings.Contains(nav.URL, "#") && sameDocument(target, vm.currentURL()) {
-		vm.pageURL = target
+		if vm.binder != nil {
+			vm.binder.moveToFragment(target)
+		}
 		return
 	}
 	vm.pendingNav = nav
@@ -147,7 +149,6 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		"port":     func(u *url.URL) string { return u.Port() },
 		"origin":   Origin,
 		"search":   func(u *url.URL) string { return withPrefix("?", u.RawQuery) },
-		"hash":     func(u *url.URL) string { return withPrefix("#", u.EscapedFragment()) },
 		"pathname": func(u *url.URL) string {
 			if p := u.EscapedPath(); p != "" {
 				return p
@@ -157,10 +158,20 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 	} {
 		_ = loc.DefineAccessorProperty(name, getter(get), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	}
+	setHash := func(call goja.FunctionCall) goja.Value {
+		if u, err := parseReference("#" + strings.TrimPrefix(call.Argument(0).String(), "#")); err == nil {
+			target := b.vm.currentURL()
+			target.Fragment, target.RawFragment = u.Fragment, u.RawFragment
+			b.moveToFragment(target)
+		}
+		return goja.Undefined()
+	}
+	hash := getter(func(u *url.URL) string { return withPrefix("#", u.EscapedFragment()) })
+	_ = loc.DefineAccessorProperty("hash", hash, rt.ToValue(setHash), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = loc.Set("assign", assign)
 	_ = loc.Set("replace", assign)
 	_ = loc.Set("reload", func(goja.FunctionCall) goja.Value {
-		b.vm.pendingNav = &Navigation{Method: http.MethodGet, URL: b.vm.URL()}
+		b.reload()
 		return goja.Undefined()
 	})
 	_ = loc.Set("toString", func(goja.FunctionCall) goja.Value { return rt.ToValue(b.vm.URL()) })
@@ -170,6 +181,10 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 		_ = obj.DefineAccessorProperty("location", get, rt.ToValue(assign), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	_ = document.DefineAccessorProperty("URL", href, nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+func (b *docBinder) reload() {
+	b.vm.pendingNav = &Navigation{Method: http.MethodGet, URL: b.vm.URL()}
 }
 
 // Origin returns the origin of a URL, or "null" if it has none.

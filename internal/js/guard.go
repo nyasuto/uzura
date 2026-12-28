@@ -2,9 +2,7 @@ package js
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/dop251/goja"
 )
@@ -75,32 +73,4 @@ func (vm *VM) call(cb goja.Callable, this goja.Value, args ...goja.Value) goja.V
 // ReportError writes an uncaught script error to the console writer.
 func (vm *VM) ReportError(err error) {
 	fmt.Fprintf(vm.writer, "ERROR: Uncaught %v\n", err)
-}
-
-// RunTimers runs the timers that come due within the settle period, and stops
-// early when none is left, a navigation is pending or ctx is done.
-// Timers that are due later stay queued.
-func (vm *VM) RunTimers(ctx context.Context, settle time.Duration) error {
-	deadline := time.Now().Add(settle)
-	err := vm.guard(ctx, func() error {
-		for vm.pendingNav == nil && !vm.stopped() {
-			entry := vm.loop.next(deadline)
-			if entry == nil {
-				return nil
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Until(entry.fireAt)):
-			}
-			vm.loop.take(entry)
-			vm.call(entry.callback, goja.Undefined())
-			vm.loop.rearm(entry)
-		}
-		return ctx.Err()
-	})
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return ctx.Err()
-	}
-	return err
 }

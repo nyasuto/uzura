@@ -22,6 +22,8 @@ func BindDocument(vm *VM, doc *dom.Document) {
 	_ = vm.runtime.Set("document", document)
 	b.addEventTargetMethods(vm.runtime.GlobalObject(), b.window)
 	b.setupLocation(document)
+	b.setupHistory()
+	b.setupStorage()
 }
 
 type docBinder struct {
@@ -35,6 +37,7 @@ type docBinder struct {
 	wrappers   map[*dom.Element]*goja.Object
 	clicking   map[*dom.Element]bool // elements whose click is being handled
 	readyState string
+	history    history
 }
 
 func (b *docBinder) makeDocumentObj() *goja.Object {
