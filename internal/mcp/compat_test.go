@@ -33,7 +33,7 @@ func TestCompat_BrowseText(t *testing.T) {
 				"url":    site.URL,
 				"format": "text",
 			})
-			text := result.Text()
+			text := result.Body()
 			if text == "" {
 				t.Errorf("browse text returned empty for %s", site.URL)
 			}
@@ -54,7 +54,7 @@ func TestCompat_BrowseMarkdown(t *testing.T) {
 				"url":    site.URL,
 				"format": "markdown",
 			})
-			text := result.Text()
+			text := result.Body()
 			if text == "" {
 				t.Errorf("browse markdown returned empty for %s", site.URL)
 			}

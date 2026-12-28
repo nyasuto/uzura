@@ -103,20 +103,20 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 
 	var navigated bool
 	var done string
-	switch params.Action {
-	case "click":
-		done = "clicked"
-		navigated, err = p.Click(ctx, el)
-	case "fill":
-		done = "filled"
-		navigated, err = p.Fill(ctx, el, params.Value)
-	case "submit":
-		done = "submitted"
-		navigated, err = p.Submit(ctx, el)
-	}
-	if p.Document() != doc {
-		session.Moved(p)
-	}
+	err = session.Act(p, func() (err error) {
+		switch params.Action {
+		case "click":
+			done = "clicked"
+			navigated, err = p.Click(ctx, el)
+		case "fill":
+			done = "filled"
+			navigated, err = p.Fill(ctx, el, params.Value)
+		case "submit":
+			done = "submitted"
+			navigated, err = p.Submit(ctx, el)
+		}
+		return err
+	})
 	if err != nil {
 		return errorResult("%s error: %s", params.Action, err), nil
 	}

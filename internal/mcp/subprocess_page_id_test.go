@@ -81,6 +81,9 @@ func TestSubprocess_PageID(t *testing.T) {
 		t.Fatal("two pages have the same ID")
 	}
 	login(hanako, "hanako") // both pages are at /home now
+	if text := p.callTool(t, "query", map[string]any{"page_id": taro, "selector": "h1"}).Text(); strings.Contains(text, "redirected") {
+		t.Errorf("a caller who gave no URL is told of a redirect: %s", text)
+	}
 
 	call("query", taro, map[string]any{"selector": "h1"}, "home of taro")
 	call("query", hanako, map[string]any{"selector": "h1"}, "home of hanako")
@@ -157,6 +160,7 @@ func TestSubprocess_PageIDErrors(t *testing.T) {
 		want       string
 	}{
 		{"unknown", "browse", map[string]any{"page_id": "p_unknown"}, true, "no page p_unknown: pages close after 30 minutes"},
+		{"unknown with a URL", "browse", map[string]any{"page_id": "p_unknown", "url": ts.URL}, true, "no page p_unknown"},
 		{"closed", "query", map[string]any{"page_id": closed, "selector": "p"}, true, "open it again with its url"},
 		{"closed twice", "close_page", map[string]any{"page_id": closed}, true, "no page " + closed},
 		{"both", "query", map[string]any{"page_id": static, "url": ts.URL, "selector": "p"}, true, "either page_id or url"},

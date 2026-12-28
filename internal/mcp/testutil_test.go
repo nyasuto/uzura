@@ -255,6 +255,15 @@ func (r *toolCallResult) Text() string {
 	return strings.Join(parts, "\n")
 }
 
+// Body returns the text of the last item: the content of the page, without the
+// page ID and the notices that may come before it.
+func (r *toolCallResult) Body() string {
+	if len(r.Content) == 0 {
+		return ""
+	}
+	return r.Content[len(r.Content)-1].Text
+}
+
 // toolContent is a content item in a tool call result.
 type toolContent struct {
 	Type string `json:"type"`

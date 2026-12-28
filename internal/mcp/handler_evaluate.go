@@ -66,13 +66,14 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		return errorResult("error: %s", err), nil
 	}
 
-	doc := p.Document()
-	val, navigated, evalErr := p.Evaluate(ctx, params.Script)
-	if p.Document() != doc {
-		session.Moved(p)
-	}
-	if evalErr != nil {
-		return errorResult("js error: %s", evalErr), nil
+	var val any
+	var navigated bool
+	err = session.Act(p, func() (err error) {
+		val, navigated, err = p.Evaluate(ctx, params.Script)
+		return err
+	})
+	if err != nil {
+		return errorResult("js error: %s", err), nil
 	}
 
 	notice := openNotice(params.PageRef, p)
@@ -82,7 +83,7 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 
 	// If markdown format requested, regenerate markdown from the post-JS DOM
 	if params.Format == "markdown" {
-		doc = p.Document()
+		doc := p.Document()
 		if doc == nil {
 			return errorResult("error: no document after evaluation"), nil
 		}

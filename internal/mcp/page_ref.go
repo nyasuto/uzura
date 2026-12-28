@@ -22,7 +22,7 @@ func (r PageRef) validate() error {
 const jsProperty = `"js": {
 			"type": "boolean",
 			"default": false,
-			"description": "ページ内の script と onclick などを実行する。既定の false で内容が足りないときだけ true にする。url で続けるときは同じ値を渡す（true と false は別のページとして保持する）。page_id で続けるときは不要"
+			"description": "ページ内の script と onclick などを実行する。false で内容が足りないときだけ true にする。url で続けるときは同じ値を渡す（page_id なら不要）"
 		}`
 
 // pageProperties are the inputs with which the tools other than browse name a
@@ -30,11 +30,11 @@ const jsProperty = `"js": {
 // Claude API does not accept anyOf at the top level of a schema.
 const pageProperties = `"page_id": {
 			"type": "string",
-			"description": "browse が返したページのID。url の代わりに渡すと、そのページの続きを操作する"
+			"description": "browse が返したID。url の代わりに渡す"
 		},
 		"url": {
 			"type": "string",
-			"description": "対象ページのURL。page_id を渡さないときは必須"
+			"description": "対象ページのURL"
 		},
 		` + jsProperty
 

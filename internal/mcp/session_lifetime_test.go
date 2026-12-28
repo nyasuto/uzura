@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nyasuto/uzura/internal/dom"
 )
 
 func newLifetimeSession(t *testing.T) (ps *PageSession, open func(path string) *heldPage) {
@@ -51,6 +53,20 @@ func TestPageSession_LimitClosesLeastRecentlyUsed(t *testing.T) {
 	}
 	if again := open("/b"); again == b || again.IsClosed() {
 		t.Error("the URL of a closed page did not open a new one")
+	}
+}
+
+// TestPageSession_FreesNodes checks that the elements of a semantic tree do not
+// keep a document in memory that the page has left.
+func TestPageSession_FreesNodes(t *testing.T) {
+	ps, open := newLifetimeSession(t)
+	h := open("/a")
+	ps.SetNodeMap(h, map[int]*dom.Element{1: h.Document().DocumentElement()})
+	if _, _, err := ps.Browse(context.Background(), PageRef{PageID: h.id}, true); err != nil {
+		t.Fatal(err)
+	}
+	if h.nodes != nil {
+		t.Error("the nodes of the old document are still held")
 	}
 }
 

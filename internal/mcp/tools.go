@@ -117,7 +117,7 @@ func BrowseTool() Tool {
 	"properties": {
 		"url": {
 			"type": "string",
-			"description": "取得するURL。page_id を渡さないときは必須"
+			"description": "取得するURL"
 		},
 		"page_id": {
 			"type": "string",
@@ -136,7 +136,7 @@ func BrowseTool() Tool {
 		"reload": {
 			"type": "boolean",
 			"default": false,
-			"description": "保持している内容を使わず、取り直す。結果に cached と付き、最新の内容が必要なときに true にする。Cookie は残り、入力途中の値は消える"
+			"description": "保持している内容を使わず、取り直す。Cookie は残り、入力途中の値は消える"
 		},
 		` + jsProperty + `
 	}

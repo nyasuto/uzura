@@ -36,17 +36,21 @@ type heldPage struct {
 	id       string
 	key      pageKey // the URL that the caller asked for, or that an action led to
 	lastUsed time.Time
+	nodes    map[int]*dom.Element // semantic tree NodeID → element of the current document
+}
 
-	nodes    map[int]*dom.Element // semantic tree NodeID → DOM element
-	nodesDoc *dom.Document        // the document that nodes belongs to
+// shows reports whether the page is what a caller who asks for url gets. Its
+// own URL is another one than its key if the server redirected.
+func (h *heldPage) shows(url string) bool {
+	return url == h.key.url || url == h.URL()
 }
 
 // PageSession holds the pages that tools work on. Callers name them by the ID
-// that browse returned or by URL.
+// that browse returned or by URL. What makes a page load another document has
+// to go through Act, which keeps the session's records of the page right.
 type PageSession struct {
 	mu          sync.Mutex
-	pages       map[string]*heldPage  // by ID
-	byKey       map[pageKey]*heldPage // the page that was last at each URL
+	pages       map[string]*heldPage // by ID
 	maxPages    int
 	idleTimeout time.Duration
 	expiry      *time.Timer // closes idle pages; nil while no page is held
@@ -56,18 +60,16 @@ type PageSession struct {
 func NewPageSession() *PageSession {
 	return &PageSession{
 		pages:       make(map[string]*heldPage),
-		byKey:       make(map[pageKey]*heldPage),
 		maxPages:    maxPages,
 		idleTimeout: pageIdleTimeout,
 	}
 }
 
-// SetNodeMap stores the semantic tree NodeID → DOM element mapping of the
-// current document of h.
+// SetNodeMap stores the semantic tree NodeID → DOM element mapping of h.
 func (ps *PageSession) SetNodeMap(h *heldPage, m map[int]*dom.Element) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	h.nodes, h.nodesDoc = m, h.Document()
+	h.nodes = m
 }
 
 // GetNodeByID returns the DOM element for a NodeID of the last semantic tree
@@ -75,9 +77,6 @@ func (ps *PageSession) SetNodeMap(h *heldPage, m map[int]*dom.Element) {
 func (ps *PageSession) GetNodeByID(h *heldPage, id int) *dom.Element {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	if h.nodesDoc != h.Document() {
-		return nil
-	}
 	return h.nodes[id]
 }
 
@@ -96,23 +95,25 @@ func (ps *PageSession) Open(ctx context.Context, ref PageRef) (*heldPage, error)
 // reports whether the page was returned as it was. If a fetch fails, the page
 // stays as it was.
 func (ps *PageSession) Browse(ctx context.Context, ref PageRef, reload bool) (h *heldPage, held bool, err error) {
-	if h, err = ps.find(ref); err != nil {
-		return nil, false, err
-	}
-	switch {
-	case h == nil:
-		h, err = ps.openNew(ctx, pageKey{url: ref.URL, js: ref.JS})
-	case ref.PageID != "" && ref.URL != "" && ref.URL != h.key.url && ref.URL != h.URL():
-		err = ps.navigate(ctx, h, ref.URL)
-	case reload:
-		err = ps.navigate(ctx, h, h.key.url)
-	default:
-		held = true
-	}
+	h, err = ps.find(ref)
 	if err != nil {
 		return nil, false, err
 	}
-	return h, held, nil
+	if h == nil {
+		h, err = ps.openNew(ctx, pageKey{url: ref.URL, js: ref.JS})
+		return h, false, err
+	}
+	url := ref.URL
+	if url == "" {
+		url = h.URL()
+	}
+	if !reload && h.shows(url) {
+		return h, true, nil
+	}
+	if err := ps.navigate(ctx, h, url); err != nil {
+		return nil, false, err
+	}
+	return h, false, nil
 }
 
 // find returns the held page that ref names and marks it as used. It returns
@@ -120,8 +121,10 @@ func (ps *PageSession) Browse(ctx context.Context, ref PageRef, reload bool) (h 
 func (ps *PageSession) find(ref PageRef) (*heldPage, error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	h := ps.byKey[pageKey{url: ref.URL, js: ref.JS}]
-	if ref.PageID != "" {
+	var h *heldPage
+	if ref.PageID == "" {
+		h = ps.lastLoaded(pageKey{url: ref.URL, js: ref.JS})
+	} else {
 		h = ps.pages[ref.PageID]
 		if h == nil {
 			return nil, ps.unknownPage(ref.PageID)
@@ -134,6 +137,18 @@ func (ps *PageSession) find(ref PageRef) (*heldPage, error) {
 		h.lastUsed = time.Now()
 	}
 	return h, nil
+}
+
+// lastLoaded returns the page at key, or nil. If there are several, it is the
+// one that got there last. ps.mu must be held.
+func (ps *PageSession) lastLoaded(key pageKey) *heldPage {
+	var last *heldPage
+	for _, h := range ps.pages {
+		if h.key == key && (last == nil || h.LoadedAt().After(last.LoadedAt())) {
+			last = h
+		}
+	}
+	return last
 }
 
 func (ps *PageSession) unknownPage(id string) error {
@@ -163,7 +178,6 @@ func (ps *PageSession) openNew(ctx context.Context, key pageKey) (*heldPage, err
 	// name a page of this one.
 	h := &heldPage{Page: p, id: "p_" + strings.ToLower(rand.Text()[:8]), key: key, lastUsed: time.Now()}
 	ps.pages[h.id] = h
-	ps.byKey[key] = h
 	if ps.expiry == nil {
 		ps.expiry = time.AfterFunc(ps.idleTimeout, ps.closeIdle)
 	}
@@ -172,37 +186,33 @@ func (ps *PageSession) openNew(ctx context.Context, key pageKey) (*heldPage, err
 
 // navigate loads url in h, which keeps its cookies.
 func (ps *PageSession) navigate(ctx context.Context, h *heldPage, url string) error {
-	doc := h.Document()
-	err := h.Navigate(ctx, url)
-	switch {
-	case err == nil:
-		ps.setURL(h, url)
-	case h.Document() != doc: // scripts of the new document failed to go on
-		ps.setURL(h, h.URL())
+	key := h.key.url
+	if !h.shows(url) {
+		key = url
+	}
+	err := ps.Act(h, func() error { return h.Navigate(ctx, url) })
+	if err == nil {
+		// Callers go on with the URL they asked for, also after a redirect.
+		ps.mu.Lock()
+		h.key.url = key
+		ps.mu.Unlock()
 	}
 	return err
 }
 
-// Moved records that an action made h navigate. By URL it is now found under
-// its new one, which matters for form results because they cannot be fetched
-// again. Asking for the old URL loads it afresh.
-func (ps *PageSession) Moved(h *heldPage) {
-	ps.setURL(h, h.URL())
-}
-
-// setURL makes h the page that is found under url. A page that was there
-// before is still found by its ID.
-func (ps *PageSession) setURL(h *heldPage, url string) {
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	if ps.pages[h.id] != h {
-		return // closed in the meantime
+// Act runs an action that may make h load another document. By URL the page is
+// then found under its new one, which matters for form results because they
+// cannot be fetched again. Asking for the old URL loads it afresh.
+func (ps *PageSession) Act(h *heldPage, action func() error) error {
+	doc := h.Document()
+	err := action()
+	if h.Document() != doc { // also possible with an error, if scripts went on from there
+		ps.mu.Lock()
+		h.key.url = h.URL()
+		h.nodes = nil
+		ps.mu.Unlock()
 	}
-	if ps.byKey[h.key] == h {
-		delete(ps.byKey, h.key)
-	}
-	h.key.url = url
-	ps.byKey[h.key] = h
+	return err
 }
 
 // ClosePage closes the page with the given ID and forgets its cookies.
@@ -247,9 +257,6 @@ func (ps *PageSession) leastRecentlyUsed() *heldPage {
 // drop closes h and forgets it. ps.mu must be held.
 func (ps *PageSession) drop(h *heldPage) {
 	delete(ps.pages, h.id)
-	if ps.byKey[h.key] == h {
-		delete(ps.byKey, h.key)
-	}
 	_ = h.Close()
 }
 
