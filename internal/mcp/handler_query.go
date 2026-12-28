@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/nyasuto/uzura/internal/dom"
 )
@@ -14,6 +15,7 @@ type QueryParams struct {
 	PageRef
 	Selector  string `json:"selector"`
 	Attribute string `json:"attribute,omitempty"`
+	HTML      bool   `json:"html,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
 }
@@ -24,31 +26,37 @@ type QueryResponse struct {
 	Returned int           `json:"returned"`
 	Offset   int           `json:"offset"`
 	Results  []QueryResult `json:"results"`
+	Hint     string        `json:"hint,omitempty"` // what the page has if nothing matched
 }
 
 // QueryResult represents a single matched element.
 type QueryResult struct {
-	Text      string `json:"text"`
-	Value     string `json:"value,omitempty"`
-	OuterHTML string `json:"outerHTML"`
+	Text      string  `json:"text"`
+	Value     *string `json:"value,omitempty"` // nil if the element lacks the attribute
+	OuterHTML string  `json:"outerHTML,omitempty"`
 }
 
 // QueryTool returns the tool definition for the query tool.
 func QueryTool() Tool {
 	return Tool{
 		Name:        "query",
-		Description: "CSSセレクターで要素を検索し、テキストや属性を返す",
+		Description: "要素を検索し、テキストや属性を返す。1件も一致しないときは、近い要素を hint に返す",
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
 		` + pageProperties + `,
 		"selector": {
 			"type": "string",
-			"description": "CSSセレクター"
+			"description": "CSSセレクター、または semantic_tree が返したID（[link#12] なら node:12）"
 		},
 		"attribute": {
 			"type": "string",
-			"description": "取得する属性名（省略時はtextContent）"
+			"description": "取得する属性名。text に加えて value に返す"
+		},
+		"html": {
+			"type": "boolean",
+			"default": false,
+			"description": "outerHTML も返す。属性名や中の構造を調べるときに使う"
 		},
 		"limit": {
 			"type": "integer",
@@ -88,14 +96,9 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 		return errorResult("error: %s", err), nil
 	}
 
-	doc := p.Document()
-	if doc == nil {
-		return errorResult("error: no document loaded"), nil
-	}
-
-	elements, err := doc.DocumentElement().QuerySelectorAll(params.Selector)
+	elements, err := session.FindElements(p, params.Selector)
 	if err != nil {
-		return errorResult("selector error: %s", err), nil
+		return errorResult("%s", err), nil
 	}
 
 	total := len(elements)
@@ -114,20 +117,18 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	if offset > total {
 		offset = total
 	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	sliced := elements[offset:end]
+	sliced := elements[offset:]
+	sliced = sliced[:min(limit, len(sliced))]
 
 	results := make([]QueryResult, 0, len(sliced))
 	for _, el := range sliced {
-		qr := QueryResult{
-			Text:      el.TextContent(),
-			OuterHTML: dom.OuterHTML(el),
+		qr := QueryResult{Text: queryText(el)}
+		if params.HTML {
+			qr.OuterHTML = dom.OuterHTML(el)
 		}
-		if params.Attribute != "" {
-			qr.Value = el.GetAttribute(params.Attribute)
+		if params.Attribute != "" && el.HasAttribute(params.Attribute) {
+			value := el.GetAttribute(params.Attribute)
+			qr.Value = &value
 		}
 		results = append(results, qr)
 	}
@@ -139,10 +140,31 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 		Results:  results,
 	}
 
-	data, err := json.Marshal(resp)
-	if err != nil {
+	if total == 0 {
+		resp.Hint = queryHint(p.Document(), params.Selector)
+	}
+
+	// json.Marshal would write each < of the HTML as \u003c.
+	var data strings.Builder
+	enc := json.NewEncoder(&data)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(resp); err != nil {
 		return errorResult("marshal error: %s", err), nil
 	}
 
-	return contentResult(openNotice(params.PageRef, p), string(data)), nil
+	return contentResult(openNotice(params.PageRef, p), strings.TrimSuffix(data.String(), "\n")), nil
+}
+
+// queryText returns the text of el as browse does. Scripts stay as they are,
+// because line breaks matter in them. If all of the text is hidden, as in an
+// icon link, it is returned rather than none.
+func queryText(el *dom.Element) string {
+	switch el.LocalName() {
+	case "script", "style":
+		return el.TextContent()
+	}
+	if text := dom.CleanTextContent(el); text != "" {
+		return text
+	}
+	return dom.CleanTextLine(el, dom.LineOptions{Hidden: true})
 }

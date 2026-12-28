@@ -14,7 +14,7 @@ import (
 type SemanticNode struct {
 	Role     string          `json:"role"`               // "navigation", "main", "link", "button", "heading", "text", etc.
 	Name     string          `json:"name"`               // Human-readable label (text content, aria-label, etc.)
-	NodeID   int             `json:"node_id"`            // DOM element ID for interact tool reference
+	NodeID   int             `json:"node_id"`            // DOM element ID for the interact and query tools
 	Value    string          `json:"value,omitempty"`    // Input current value, link href, etc.
 	Children []*SemanticNode `json:"children,omitempty"` // Child nodes
 }
@@ -57,7 +57,8 @@ func (n *SemanticNode) formatTo(sb *strings.Builder, depth int) {
 	}
 }
 
-// hasInteractableRole returns true for roles that can be targeted by the interact tool.
+// hasInteractableRole decides which nodes show their ID. The interact and query
+// tools accept every ID, but on nodes that are only read it costs tokens.
 func hasInteractableRole(role string) bool {
 	switch role {
 	case "link", "button", "textbox", "checkbox", "radio", "combobox":

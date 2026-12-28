@@ -77,11 +77,11 @@ func TestQuery_AttributeExtraction(t *testing.T) {
 	if resp.Returned != 2 {
 		t.Fatalf("returned = %d, want 2", resp.Returned)
 	}
-	if resp.Results[0].Value != "/page1" {
-		t.Errorf("results[0].value = %q, want %q", resp.Results[0].Value, "/page1")
+	if v := resp.Results[0].Value; v == nil || *v != "/page1" {
+		t.Errorf("results[0].value = %v, want %q", v, "/page1")
 	}
-	if resp.Results[1].Value != "/page2" {
-		t.Errorf("results[1].value = %q, want %q", resp.Results[1].Value, "/page2")
+	if v := resp.Results[1].Value; v == nil || *v != "/page2" {
+		t.Errorf("results[1].value = %v, want %q", v, "/page2")
 	}
 }
 

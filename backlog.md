@@ -12,10 +12,9 @@
 
 進める順:
 
-1. 出力の削減（[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
-2. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
+1. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
 
-#32 の Web API の追加は、これらより後にする。
+#32 の Web API の追加は、これより後にする。
 
 ## Issue の現状
 
@@ -23,11 +22,9 @@
 
 | Issue | 優先度 | `main` での状況 |
 |---|---|---|
-| [#35](https://github.com/nyasuto/uzura/issues/35) query 0 件時のヒント | medium | 未着手。`total: 0` だけを返す |
 | [#37](https://github.com/nyasuto/uzura/issues/37) interact のアクション | medium | 一部済み。`submit` と、クリックによる checkbox / radio の切り替えは #91 で対応。`select`、`check` / `uncheck`、`press`、`hover` は未着手 |
 | [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある。`internal/browser` の `Browser` は自分のテスト以外から使われておらず、MCP は別に `internal/mcp` の `PageSession` でページを持つ（理由は `session.go`）。公開 API の土台をどちらにするか先に決め、もう一方は消す |
 | [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない。使えるのは `js` を指定したときだけになる |
-| [#41](https://github.com/nyasuto/uzura/issues/41) NodeID で query | low | 未着手。NodeID は `interact` の `node:N` でだけ使える |
 | [#66](https://github.com/nyasuto/uzura/issues/66) UA の上書き | low | 未着手。CDP で受け取るが適用しない |
 
 ## Issue にしていない候補
@@ -36,10 +33,11 @@
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。
 - **`semantic_tree` のリストの中のリンク。** `<ul>` と `<ol>` は項目の文字だけを出すので、メニューや一覧のリンクに NodeID が付かず、`node:N` で操作できない。
+- **日時などの要素に NodeID がない。** `semantic_tree` は `<time>` や独自の要素を出さないので、`datetime` などの属性は `query` に CSS セレクターを渡して取る。見出しや領域は番号を持つが、出力が増えるので表示していない。主要な属性を `semantic_tree` に含める案（#41）も、同じ理由で見送った。
+- **セレクターの照合に時間の上限がない。** `<div>` を 400 段重ねたページで `main div div div div time` のようなセレクターを使うと、cascadia が祖先の組み合わせを総当たりして返ってこない。MCP は 1 件ずつ処理するので、ほかの呼び出しも止まる。
 - **`browse` の未知の `format`。** `semantic` などを渡すと、エラーにならず text を返す。
 - **CDP のキーボード入力と Playwright のクリック。** Puppeteer の `page.click()` は動くが、`page.type()` に必要な `Input.dispatchKeyEvent` と、Playwright の `page.click()` は未対応。Playwright は 32 KB を超える script を送るため、WebSocket の読み取り上限で切断される。非同期ジェネレーターは goja が解釈できないので、CDP から来た script では同期の形に置き換えている（`internal/cdp/syntax.go`）。
 - **開いたページを `js: true` に切り替える。** `js` なしの `page_id` に `needs js` と出ても、URL から開き直すしかなく、ログインなどの Cookie は引き継げない。Cookie は `Fetcher` が持ち、script の有無は `page.New` で決まるので、`heldPage` に `Fetcher` を持たせ、同じ `Fetcher` で `Page` を作り直して差し替える形になりそう（試していない）。
-- **`interact` の `node:N` の説明。** ツール定義に書かれておらず、AI からは使えることが分からない。
 - **既定の User-Agent。** Chrome 130 のまま固定されている。
 - **PDF や画像を開いたとき。** HTML として読むので、意味のない文字列が本文になる。読めない理由として `Content-Type` を返すとよい。
 - **ボット対策の検知。** Cloudflare と AWS WAF は、公式文書にある応答ヘッダーで見分ける。DataDome と HUMAN は、拒否された応答の本文に含まれる文字列で見分けており、実サイトでは確認していない。

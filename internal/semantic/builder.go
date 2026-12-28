@@ -18,7 +18,7 @@ var landmarkRoles = map[string]string{
 // Builder converts a DOM tree into a semantic tree.
 type Builder struct {
 	nextID int
-	// NodeMap maps NodeIDs to DOM elements for interact tool reference.
+	// NodeMap maps NodeIDs to DOM elements for the interact and query tools.
 	NodeMap map[int]*dom.Element
 }
 

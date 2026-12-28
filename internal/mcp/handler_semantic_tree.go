@@ -66,7 +66,7 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 	nodes := builder.Build(doc)
 	nodes = semantic.CompressTree(builder, nodes, params.MaxDepth)
 
-	// Store NodeMap in session for interact tool to use
+	// Store NodeMap in session for the interact and query tools
 	session.SetNodeMap(p, builder.NodeMap)
 
 	var sb strings.Builder
