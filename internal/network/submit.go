@@ -19,7 +19,7 @@ const MaxScriptSize = 10 * 1024 * 1024
 func (f *Fetcher) PostContext(ctx context.Context, url string, body []byte, headers http.Header) (*http.Response, error) {
 	resp, err := f.doRequest(ctx, http.MethodPost, url, bytes.NewReader(body), headers)
 	if err != nil {
-		return nil, fmt.Errorf("posting to %s: %w", url, err)
+		return nil, fmt.Errorf("posting to %s: %w", Redact(url), err)
 	}
 	return resp, nil
 }

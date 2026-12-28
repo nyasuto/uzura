@@ -174,6 +174,47 @@ func TestRobotsFailureIsKept(t *testing.T) {
 	}
 }
 
+// A Fetcher may live long, so an answer does not count forever.
+func TestRobotsAnswerExpires(t *testing.T) {
+	var broken atomic.Bool
+	broken.Store(true)
+	srv, asked := robotsServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		if broken.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true})
+	robots, ok := f.client.Transport.(*robotsTransport)
+	if !ok {
+		t.Fatalf("transport = %T", f.client.Transport)
+	}
+	now := time.Now()
+	robots.now = func() time.Time { return now }
+
+	for _, step := range []struct {
+		name      string
+		later     time.Duration
+		wantErr   bool
+		wantAsked int32
+	}{
+		{"server fails", 0, true, 1},
+		{"failure is kept", robotsFailureAge - time.Second, true, 1},
+		{"failure expires", time.Second, false, 2},
+		{"rules are kept", robotsMaxAge - time.Second, false, 2},
+		{"rules expire", time.Second, false, 3},
+	} {
+		now = now.Add(step.later)
+		resp, err := f.Fetch(srv.URL + "/public")
+		if err == nil {
+			resp.Body.Close()
+		}
+		if (err != nil) != step.wantErr || asked.Load() != step.wantAsked {
+			t.Errorf("%s: err = %v, robots.txt requested %d times, want %d", step.name, err, asked.Load(), step.wantAsked)
+		}
+		broken.Store(false)
+	}
+}
+
 // The name that is sent is the one that the rules are chosen by.
 func TestRobotsUserAgent(t *testing.T) {
 	var asked atomic.Value

@@ -18,6 +18,7 @@ import (
 
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -137,7 +138,8 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	}
 
 	if opts != nil && opts.EnableCookies {
-		jar, _ := cookiejar.New(nil)
+		// The list keeps a site from setting cookies for all of co.jp.
+		jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 		client.Jar = jar
 	}
 
@@ -195,7 +197,7 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 			delay := retryBaseDelay * (1 << (attempt - 1)) // 500ms, 1s
 			select {
 			case <-ctx.Done():
-				return nil, fmt.Errorf("fetching %s: %w", url, ctx.Err())
+				return nil, fmt.Errorf("fetching %s: %w", Redact(url), ctx.Err())
 			case <-time.After(delay):
 			}
 		}
@@ -207,7 +209,7 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 				if attempt < MaxRetries {
 					io.CopyN(io.Discard, resp.Body, maxDrainSize) //nolint:errcheck // drain body before retry
 					resp.Body.Close()
-					lastErr = fmt.Errorf("fetching %s: HTTP %d", url, resp.StatusCode)
+					lastErr = fmt.Errorf("fetching %s: HTTP %d", Redact(url), resp.StatusCode)
 					continue
 				}
 			}
@@ -215,11 +217,11 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 		}
 
 		if !isRetryable(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("fetching %s: %w", url, err)
+			return nil, fmt.Errorf("fetching %s: %w", Redact(url), err)
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("fetching %s after %d retries: %w", url, MaxRetries, lastErr)
+	return nil, fmt.Errorf("fetching %s after %d retries: %w", Redact(url), MaxRetries, lastErr)
 }
 
 func (f *Fetcher) doFetch(ctx context.Context, url string, extraHeaders http.Header) (*http.Response, error) {

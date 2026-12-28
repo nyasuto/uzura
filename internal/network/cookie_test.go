@@ -3,6 +3,7 @@ package network
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -109,4 +110,33 @@ func TestNoCookieJarByDefault(t *testing.T) {
 	if resp.StatusCode != 400 {
 		t.Errorf("status = %d, want 400 (cookie should not be sent without jar)", resp.StatusCode)
 	}
+}
+
+// TestCookiesOfPublicSuffix checks that a site cannot set a cookie for all sites
+// under a suffix such as co.jp.
+func TestCookiesOfPublicSuffix(t *testing.T) {
+	jar := NewFetcher(&FetcherOptions{EnableCookies: true}).client.Jar
+	tests := []struct{ domain, from, to string }{
+		{"co.jp", "https://a.co.jp/", "https://b.co.jp/"},
+		{"github.io", "https://a.github.io/", "https://b.github.io/"},
+	}
+	for _, tt := range tests {
+		jar.SetCookies(mustURL(t, tt.from), []*http.Cookie{{Name: "x", Value: "1", Domain: tt.domain}})
+		if got := jar.Cookies(mustURL(t, tt.to)); len(got) != 0 {
+			t.Errorf("%s got a cookie that %s set for %s", tt.to, tt.from, tt.domain)
+		}
+	}
+	jar.SetCookies(mustURL(t, "https://www.a.co.jp/"), []*http.Cookie{{Name: "x", Value: "1", Domain: "a.co.jp"}})
+	if got := jar.Cookies(mustURL(t, "https://shop.a.co.jp/")); len(got) != 1 {
+		t.Errorf("a site does not share cookies with its own subdomain: %v", got)
+	}
+}
+
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
