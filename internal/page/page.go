@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
@@ -25,14 +26,21 @@ var (
 // ErrPageClosed is returned when an operation is attempted on a closed page.
 var ErrPageClosed = errors.New("page is closed")
 
+// ErrSuperseded is returned by a navigation when another one of the same page
+// starts before it is done.
+var ErrSuperseded = errors.New("another navigation took over")
+
 // NetworkEvent represents a network event emitted during page loading.
 type NetworkEvent struct {
 	Type      NetworkEventType
 	RequestID string
-	URL       string
-	Method    string
-	Headers   http.Header
-	Timestamp float64
+	Resource  ResourceType
+	// The document that the resource is, or that it is a part of.
+	LoaderID, DocumentURL string
+	URL                   string
+	Method                string
+	Headers               http.Header
+	Timestamp             float64
 
 	// Response fields (populated for ResponseReceived, LoadingFinished).
 	StatusCode  int
@@ -51,6 +59,15 @@ type NetworkEvent struct {
 	Base64 bool
 }
 
+// ResourceType is what a request is for, in the words of CDP.
+type ResourceType string
+
+// The resources whose requests are observed and intercepted.
+const (
+	ResourceDocument ResourceType = "Document"
+	ResourceScript   ResourceType = "Script"
+)
+
 // NetworkEventType identifies the kind of network event.
 type NetworkEventType int
 
@@ -65,7 +82,8 @@ const (
 	NetworkLoadingFailed
 )
 
-// NetworkObserver is called for each network event during navigation.
+// NetworkObserver is called for each network event during navigation. Scripts
+// are fetched in parallel, so it must be safe for concurrent use.
 type NetworkObserver func(evt NetworkEvent)
 
 // CloseObserver is called when a page is closed.
@@ -89,13 +107,14 @@ type Page struct {
 	vmOptions          []js.Option
 	networkObserver    NetworkObserver
 	requestInterceptor RequestInterceptor
+	consoleObserver    js.ConsoleCallback
 	closeObserver      CloseObserver
 	closed             bool
 	enableScripts      bool
 	private            bool       // the document came from a private address
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
-	vmMu               sync.Mutex // held while Run uses the VM
 	loaderID           string
+	stopNavigation     context.CancelCauseFunc // of the latest navigation, or nil
 }
 
 // Options configures a Page.
@@ -138,16 +157,18 @@ func New(opts *Options) *Page {
 	}
 	id := fmt.Sprintf("page-%d", pageIDCounter.Add(1))
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Page{
+	p := &Page{
 		id:                 id,
 		ctx:                ctx,
 		cancel:             cancel,
 		fetcher:            f,
-		vmOptions:          vmOpts,
 		networkObserver:    obs,
 		requestInterceptor: intercept,
 		enableScripts:      enableScripts,
 	}
+	// First, so that an option of the caller takes precedence.
+	p.vmOptions = append([]js.Option{js.WithConsoleCallback(p.emitConsole)}, vmOpts...)
+	return p
 }
 
 // ID returns the unique identifier for this page.
@@ -180,16 +201,22 @@ func (p *Page) Close() error {
 	p.closed = true
 	obs := p.closeObserver
 	cancel := p.cancel
+	vm := p.vm
 	p.vm = nil
 	p.doc = nil
 	p.url = ""
 	p.respHeaders = nil
 	p.respStatusCode = 0
 	p.networkObserver = nil
+	p.consoleObserver = nil
 	p.requestInterceptor = nil
 	p.closeObserver = nil
 	p.cancel = nil
 	p.mu.Unlock()
+
+	if vm != nil {
+		vm.End()
+	}
 
 	// Cancel the page context to abort any in-flight operations.
 	if cancel != nil {
@@ -223,6 +250,22 @@ func (p *Page) SetNetworkObserver(obs NetworkObserver) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.networkObserver = obs
+}
+
+// SetConsoleObserver sets the callback for what scripts write to the console.
+func (p *Page) SetConsoleObserver(obs js.ConsoleCallback) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.consoleObserver = obs
+}
+
+func (p *Page) emitConsole(vm *js.VM, method string, args []goja.Value) {
+	p.mu.Lock()
+	obs := p.consoleObserver
+	p.mu.Unlock()
+	if obs != nil {
+		obs(vm, method, args)
+	}
 }
 
 // SetRequestInterceptor sets or clears the request interceptor.

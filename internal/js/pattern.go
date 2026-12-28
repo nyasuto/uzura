@@ -18,6 +18,11 @@ const (
 	patternBudget  = 2 * time.Second
 )
 
+// The regular expressions of scripts go through the same package. The runtime
+// cannot be interrupted during a match, so one that backtracks for ever would
+// keep its page, and whoever waits for it, busy for good. With this, it throws.
+func init() { regexp2.DefaultMatchTimeout = 2 * time.Second }
+
 // patternChecker checks values against the pattern attributes of a document.
 // The page controls these, and they can backtrack for ever, so there are
 // limits. A pattern beyond them is ignored, like one that is not valid: the

@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -103,6 +104,52 @@ func TestScriptsOfPublicPageCannotReachLAN(t *testing.T) {
 			}
 			if !strings.Contains(console.String(), "private address") {
 				t.Errorf("console = %q", console)
+			}
+		})
+	}
+}
+
+// Looking at a value runs its getters, which is not what the caller asked for.
+func TestGettersOfPublicPageCannotReachLAN(t *testing.T) {
+	const trap = `({get x() { location.href = "LAN/x"; return 1 }})`
+	l := newLANTest(t, trap)
+	script := strings.ReplaceAll(trap, "LAN", l.lan)
+	ctx := context.Background()
+	for name, look := range map[string]func(p *Page) error{
+		"evaluate": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, script)
+			return err
+		},
+		"console": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, `console.log(`+script+`)`)
+			return err
+		},
+		"exception": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, `throw {toString: function() { `+script+`.x }}`)
+			if err == nil {
+				return errors.New("no exception")
+			}
+			return nil
+		},
+		"CDP client": func(p *Page) error {
+			_, err := p.Run(ctx, 0, func(vm *js.VM) error {
+				return vm.GuardPage(ctx, func() error {
+					v, err := vm.EvalRaw(script)
+					vm.Describe(v)
+					return err
+				})
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, console := l.open(t, l.public+"/", true)
+			if err := look(p); err != nil {
+				t.Fatal(err)
+			}
+			// A failed action does not navigate at all.
+			if hits := l.reached(); hits != "" || name != "exception" && !strings.Contains(console.String(), "private address") {
+				t.Errorf("private server got %q, console = %q", hits, console)
 			}
 		})
 	}

@@ -10,8 +10,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nyasuto/uzura/internal/cdp"
-	"github.com/nyasuto/uzura/internal/network"
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 func startPageServer(t *testing.T) (srv *cdp.Server, htmlSrv *httptest.Server) {
@@ -24,12 +22,8 @@ func startPageServer(t *testing.T) (srv *cdp.Server, htmlSrv *httptest.Server) {
 	}))
 	t.Cleanup(html.Close)
 
-	fetcher := network.NewFetcher(nil)
-	p := page.New(&page.Options{Fetcher: fetcher})
-
 	s := cdp.NewServer(cdp.WithAddr(":0"))
-	domain := cdp.NewPageDomain(p)
-	domain.Register(s)
+	cdp.Setup(s, cdp.SetupOptions{})
 
 	ctx := context.Background()
 	if err := s.Start(ctx); err != nil {

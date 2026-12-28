@@ -30,6 +30,7 @@ const (
 // InterceptedRequest holds information about a request that has been paused.
 type InterceptedRequest struct {
 	RequestID string
+	Resource  ResourceType
 	URL       string
 	Method    string
 	Headers   http.Header

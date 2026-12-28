@@ -12,7 +12,7 @@ import (
 
 // FetchDomain handles CDP Fetch domain methods for request interception.
 type FetchDomain struct {
-	page    *page.Page
+	*pageState
 	session *Session
 	mu      sync.Mutex
 	enabled bool
@@ -57,18 +57,12 @@ type interceptDecision struct {
 	respHeaders    map[string]string
 }
 
-// NewFetchDomain creates a FetchDomain.
-func NewFetchDomain(p *page.Page) *FetchDomain {
+func newFetchDomain(s *pageState) *FetchDomain {
 	return &FetchDomain{
-		page:            p,
+		pageState:       s,
 		pending:         make(map[string]chan interceptDecision),
 		pausedResponses: make(map[string]*pausedResponse),
 	}
-}
-
-// SetPage sets the page after construction (for circular dependency wiring).
-func (d *FetchDomain) SetPage(p *page.Page) {
-	d.page = p
 }
 
 // Register adds Fetch domain handlers to the registry.
@@ -80,11 +74,6 @@ func (d *FetchDomain) Register(r HandlerRegistry) {
 	r.HandleSession("Fetch.fulfillRequest", d.fulfillRequest)
 	r.HandleSession("Fetch.getResponseBody", d.getResponseBody)
 	r.HandleSession("Fetch.continueResponse", d.continueResponse)
-}
-
-// Interceptor returns a RequestInterceptor for use with page.Options.
-func (d *FetchDomain) Interceptor() page.RequestInterceptor {
-	return d.intercept
 }
 
 func (d *FetchDomain) enable(sess *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
@@ -106,6 +95,7 @@ func (d *FetchDomain) enable(sess *Session, params json.RawMessage) (json.RawMes
 		d.patterns = []RequestPattern{{URLPattern: "*", RequestStage: "Request"}}
 	}
 	d.mu.Unlock()
+	d.page.SetRequestInterceptor(d.intercept)
 
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
@@ -227,8 +217,8 @@ func (d *FetchDomain) intercept(ctx context.Context, req page.InterceptedRequest
 			"method":  req.Method,
 			"headers": flattenHeaders(req.Headers),
 		},
-		"frameId":      "main",
-		"resourceType": "Document",
+		"frameId":      frameID,
+		"resourceType": req.Resource,
 		"networkId":    req.RequestID,
 	}
 	if req.Stage == page.StageResponse {
@@ -236,21 +226,23 @@ func (d *FetchDomain) intercept(ctx context.Context, req page.InterceptedRequest
 		evt["responseHeaders"] = headerToEntries(req.ResponseHeaders)
 	}
 
-	if sess != nil {
-		_ = sess.SendEvent("Fetch.requestPaused", evt)
-	}
-
-	select {
-	case decision := <-ch:
-		d.mu.Lock()
-		delete(d.pausedResponses, req.RequestID)
-		d.mu.Unlock()
-		return d.decisionToResult(decision), nil
-	case <-ctx.Done():
+	defer func() {
 		d.mu.Lock()
 		delete(d.pending, req.RequestID)
 		delete(d.pausedResponses, req.RequestID)
 		d.mu.Unlock()
-		return nil, ctx.Err()
+	}()
+	// A session that is gone, now or later, will not decide anything.
+	if err := sess.SendEvent("Fetch.requestPaused", evt); err != nil {
+		return nil, nil //nolint:nilerr // the request goes on
 	}
+	select {
+	case decision := <-ch:
+		return d.decisionToResult(decision), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-sess.ctx.Done():
+	case <-sess.detached:
+	}
+	return nil, nil
 }

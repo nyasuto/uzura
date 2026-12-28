@@ -92,12 +92,13 @@ func TestFetchScript(t *testing.T) {
 	defer srv.Close()
 
 	f := NewFetcher(nil)
-	if src, err := f.FetchScript(context.Background(), srv.URL+"/ok.js", nil); err != nil || src != "var 店 = 1;" {
+	if resp, src, err := f.FetchScript(context.Background(), srv.URL+"/ok.js", nil); err != nil || resp.StatusCode != 200 || string(src) != "var 店 = 1;" {
 		t.Errorf("FetchScript = %q, %v", src, err)
 	}
-	for _, path := range []string{"/missing.js", "/big.js"} {
-		if _, err := f.FetchScript(context.Background(), srv.URL+path, nil); err == nil {
-			t.Errorf("%s: want an error", path)
-		}
+	if resp, _, err := f.FetchScript(context.Background(), srv.URL+"/missing.js", nil); err != nil || resp.StatusCode != 404 {
+		t.Errorf("missing.js: %+v, %v", resp, err)
+	}
+	if _, _, err := f.FetchScript(context.Background(), srv.URL+"/big.js", nil); err == nil {
+		t.Error("big.js: want an error")
 	}
 }

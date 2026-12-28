@@ -60,7 +60,7 @@ e2e: build ## Run E2E tests (requires Node.js + npm install in e2e/)
 		echo "Installing e2e dependencies..."; \
 		cd e2e && npm install --silent; \
 	fi
-	go test -tags e2e -timeout 60s ./e2e/...
+	go test -tags e2e -count=1 -timeout 60s ./e2e/...
 
 ## WPT
 

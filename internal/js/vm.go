@@ -14,8 +14,9 @@ import (
 )
 
 // ConsoleCallback is called when a console method is invoked.
-// The method is "log", "warn", "error", or "info". Args are the exported values.
-type ConsoleCallback func(method string, args []interface{})
+// The method is "log", "warning", "error", or "info". The arguments belong to
+// vm and may only be used there.
+type ConsoleCallback func(vm *VM, method string, args []goja.Value)
 
 // VM wraps a goja runtime with sandboxing and browser globals.
 type VM struct {
@@ -27,10 +28,14 @@ type VM struct {
 	withBoxes       bool // see WithBoxes
 
 	ctx        context.Context // limit of the active guard, if any
-	binder     *docBinder      // set by BindDocument
-	pageURL    *url.URL        // URL of the bound document
-	pendingNav *Navigation     // navigation requested by the page
-	userAction bool            // an action of the caller is being handled
+	life       context.Context // done once the document of the VM is gone
+	end        context.CancelFunc
+	busy       chan struct{} // holds an item while the VM is locked
+	stringify  goja.Callable // JSON.stringify, whatever the page does to it
+	binder     *docBinder    // set by BindDocument
+	pageURL    *url.URL      // URL of the bound document
+	pendingNav *Navigation   // navigation requested by the page
+	userAction bool          // an action of the caller is being handled
 }
 
 // Option configures a VM.
@@ -64,6 +69,8 @@ func New(opts ...Option) *VM {
 	vm := &VM{
 		writer: os.Stdout,
 	}
+	vm.life, vm.end = context.WithCancel(context.Background())
+	vm.busy = make(chan struct{}, 1)
 	for _, opt := range opts {
 		opt(vm)
 	}
@@ -74,6 +81,7 @@ func New(opts ...Option) *VM {
 func (vm *VM) init() {
 	vm.runtime = goja.New()
 	vm.runtime.SetMaxCallStackSize(maxCallStackSize)
+	vm.stringify, _ = goja.AssertFunction(vm.runtime.Get("JSON").ToObject(vm.runtime).Get("stringify"))
 	vm.binder = nil
 	vm.pendingNav = nil
 	vm.setupGlobals()
@@ -99,14 +107,12 @@ func (vm *VM) setupConsole() {
 func (vm *VM) makeLogFunc(prefix, method string) func(call goja.FunctionCall) goja.Value {
 	return func(call goja.FunctionCall) goja.Value {
 		parts := make([]string, len(call.Arguments))
-		exported := make([]interface{}, len(call.Arguments))
 		for i, arg := range call.Arguments {
-			exported[i] = arg.Export()
-			parts[i] = fmt.Sprintf("%v", exported[i])
+			parts[i] = vm.Describe(arg)
 		}
 		fmt.Fprintf(vm.writer, "%s%s\n", prefix, strings.Join(parts, " "))
 		if vm.consoleCallback != nil {
-			vm.consoleCallback(method, exported)
+			vm.consoleCallback(vm, method, call.Arguments)
 		}
 		return goja.Undefined()
 	}
@@ -114,6 +120,8 @@ func (vm *VM) makeLogFunc(prefix, method string) func(call goja.FunctionCall) go
 
 // Eval executes JavaScript source code and returns the result.
 // The returned value is the Go export of the goja result (nil for undefined).
+// It has no limits and is not safe for scripts that return objects, see
+// EvalText.
 func (vm *VM) Eval(src string) (interface{}, error) {
 	v, err := vm.runtime.RunString(src)
 	if err != nil {

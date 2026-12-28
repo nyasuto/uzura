@@ -1,10 +1,12 @@
 package cdp
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
 
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/page"
 )
 
@@ -24,6 +26,30 @@ type pageState struct {
 
 func newPageState(p *page.Page) *pageState {
 	return &pageState{page: p, objects: NewObjectStore()}
+}
+
+// withVM gives fn exclusive use of the VM of the page and its document. Use it
+// for everything that touches nodes or script values: scripts change them, and
+// looking at a value can run code of the page, which may throw or never end.
+func (s *pageState) withVM(ctx context.Context, fn func(*js.VM) error) error {
+	return s.page.WithVM(func(vm *js.VM) error {
+		return vm.GuardPage(ctx, func() error { return fn(vm) })
+	})
+}
+
+// awaitObjects waits while the objects belong to a page that is still loading.
+// The client knows them already if that page has written them to the console.
+func (s *pageState) awaitObjects(ctx context.Context, ids ...string) error {
+	for _, id := range ids {
+		for vm := s.objects.owner(id); vm != nil && !vm.Ended() && vm != s.page.VM(); {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	return nil
 }
 
 // world returns the execution context ID of an isolated world. The worlds are
@@ -50,12 +76,9 @@ func (s *pageState) loaderID() string {
 }
 
 func (s *pageState) frame() map[string]interface{} {
-	url, title := s.page.URL(), ""
+	url := s.page.URL()
 	if url == "" {
 		url = "about:blank"
-	}
-	if doc := s.page.Document(); doc != nil {
-		title = doc.Title()
 	}
 	return map[string]interface{}{
 		"id":             frameID,
@@ -63,7 +86,6 @@ func (s *pageState) frame() map[string]interface{} {
 		"url":            url,
 		"securityOrigin": url,
 		"mimeType":       "text/html",
-		"name":           title,
 	}
 }
 

@@ -9,12 +9,14 @@ type handlerScope struct {
 	mu              sync.RWMutex
 	handlers        map[string]Handler
 	sessionHandlers map[string]SessionHandler
+	removed         chan struct{} // closed when the session is over
 }
 
 func newHandlerScope() *handlerScope {
 	return &handlerScope{
 		handlers:        make(map[string]Handler),
 		sessionHandlers: make(map[string]SessionHandler),
+		removed:         make(chan struct{}),
 	}
 }
 

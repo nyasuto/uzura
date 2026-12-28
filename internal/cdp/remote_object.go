@@ -3,6 +3,9 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
+	"strconv"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -11,46 +14,50 @@ import (
 
 // RemoteObject is the CDP Runtime.RemoteObject structure.
 type RemoteObject struct {
-	Type        string      `json:"type"`
-	Subtype     string      `json:"subtype,omitempty"`
-	ClassName   string      `json:"className,omitempty"`
-	Value       interface{} `json:"value,omitempty"`
-	Description string      `json:"description,omitempty"`
-	ObjectID    string      `json:"objectId,omitempty"`
+	Type      string      `json:"type"`
+	Subtype   string      `json:"subtype,omitempty"`
+	ClassName string      `json:"className,omitempty"`
+	Value     interface{} `json:"value,omitempty"`
+	// Unserializable is a value that JSON cannot express, as JavaScript.
+	Unserializable string `json:"unserializableValue,omitempty"`
+	Description    string `json:"description,omitempty"`
+	ObjectID       string `json:"objectId,omitempty"`
 }
 
-// ObjectStore manages remote object references for a CDP session.
+// ObjectStore keeps the script values that a client holds references to.
 type ObjectStore struct {
 	mu     sync.Mutex
 	nextID int
-	byID   map[string]interface{}
-	vm     *js.VM // owner of the goja values in byID
+	newest *js.VM // of the values in byID
+	byID   map[string]remoteValue
+}
+
+// remoteValue is a script value. It must not get into any other VM.
+type remoteValue struct {
+	vm    *js.VM
+	value goja.Value
 }
 
 // NewObjectStore creates an empty ObjectStore.
 func NewObjectStore() *ObjectStore {
-	return &ObjectStore{
-		nextID: 1,
-		byID:   make(map[string]interface{}),
+	return &ObjectStore{byID: make(map[string]remoteValue)}
+}
+
+func (s *ObjectStore) store(vm *js.VM, v goja.Value) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if vm != s.newest {
+		s.newest = vm
+		for id, stored := range s.byID {
+			if stored.vm.Ended() {
+				delete(s.byID, id)
+			}
+		}
 	}
-}
-
-// Store saves a value and returns its objectId.
-func (s *ObjectStore) Store(v interface{}) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id := fmt.Sprintf("obj-%d", s.nextID)
 	s.nextID++
-	s.byID[id] = v
+	id := fmt.Sprintf("obj-%d", s.nextID)
+	s.byID[id] = remoteValue{vm, v}
 	return id
-}
-
-// Get retrieves a stored value by objectId.
-func (s *ObjectStore) Get(id string) (interface{}, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.byID[id]
-	return v, ok
 }
 
 // Release forgets the value with the given objectId.
@@ -60,184 +67,108 @@ func (s *ObjectStore) Release(id string) {
 	delete(s.byID, id)
 }
 
-// UseVM must be called before values of vm are stored or read. Values of the
-// previous VM are dropped, because they cannot be used in another one.
-func (s *ObjectStore) UseVM(vm *js.VM) {
+// owner returns the VM that the value with the given objectId belongs to.
+func (s *ObjectStore) owner(id string) *js.VM {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.vm == vm {
-		return
-	}
-	s.vm = vm
-	for id, v := range s.byID {
-		if _, ok := v.(goja.Value); ok {
-			delete(s.byID, id)
-		}
-	}
+	return s.byID[id].vm
 }
 
-// Value returns the stored value with the given objectId for use in vm.
+// Value returns the value of vm with the given objectId.
 func (s *ObjectStore) Value(vm *js.VM, id string) (goja.Value, error) {
-	s.UseVM(vm)
-	stored, ok := s.Get(id)
-	if !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, ok := s.byID[id]
+	if !ok || stored.vm != vm {
 		return nil, fmt.Errorf("object not found: %s", id)
 	}
-	if v, ok := stored.(goja.Value); ok {
-		return v, nil
-	}
-	return vm.Runtime().ToValue(stored), nil
+	return stored.value, nil
 }
 
-// SerializeValue converts a Go value to a CDP RemoteObject.
-// For complex types (objects, arrays), it stores them and assigns objectIds.
-func (s *ObjectStore) SerializeValue(v interface{}) RemoteObject {
-	if v == nil {
-		return RemoteObject{Type: "undefined"}
-	}
-
+// serializePrimitive converts a value that is copied to the client in any case.
+func serializePrimitive(v interface{}) RemoteObject {
 	switch val := v.(type) {
 	case bool:
 		return RemoteObject{Type: "boolean", Value: val}
 	case string:
 		return RemoteObject{Type: "string", Value: val}
-	case int64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case float64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}
 	case int:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case []interface{}:
-		id := s.Store(val)
-		return RemoteObject{
-			Type:        "object",
-			Subtype:     "array",
-			ClassName:   "Array",
-			Description: fmt.Sprintf("Array(%d)", len(val)),
-			ObjectID:    id,
+		return serializePrimitive(int64(val))
+	case int64:
+		return RemoteObject{Type: "number", Value: val, Description: strconv.FormatInt(val, 10)}
+	case float64:
+		name := ""
+		switch {
+		case math.IsNaN(val):
+			name = "NaN"
+		case math.IsInf(val, 1):
+			name = "Infinity"
+		case math.IsInf(val, -1):
+			name = "-Infinity"
+		case val == 0 && math.Signbit(val):
+			name = "-0"
+		default:
+			return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}
 		}
-	case map[string]interface{}:
-		id := s.Store(val)
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   "Object",
-			Description: "Object",
-			ObjectID:    id,
-		}
-	default:
-		// For other types (including DOM proxy objects), store and return objectId.
-		id := s.Store(val)
-		desc := fmt.Sprintf("%v", val)
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   "Object",
-			Description: desc,
-			ObjectID:    id,
-		}
+		return RemoteObject{Type: "number", Unserializable: name, Description: name}
+	case *big.Int:
+		text := val.String() + "n"
+		return RemoteObject{Type: "bigint", Unserializable: text, Description: text}
 	}
+	return RemoteObject{Type: "undefined"}
 }
 
-// SerializeGojaValue converts a raw goja.Value to a CDP RemoteObject.
-// It stores the original goja.Value (not exported) so callFunctionOn can use it.
-func (s *ObjectStore) SerializeGojaValue(v goja.Value) RemoteObject {
-	if v == nil || goja.IsUndefined(v) {
-		return RemoteObject{Type: "undefined"}
+// Reference converts a value of vm to a RemoteObject. Objects stay in the store,
+// where the client can refer to them.
+func (s *ObjectStore) Reference(vm *js.VM, v goja.Value) RemoteObject {
+	ro, stored := describeValue(vm, v)
+	if stored {
+		ro.ObjectID = s.store(vm, v)
 	}
-	if goja.IsNull(v) {
-		return RemoteObject{Type: "object", Subtype: "null"}
-	}
-
-	exported := v.Export()
-
-	switch val := exported.(type) {
-	case bool:
-		return RemoteObject{Type: "boolean", Value: val}
-	case string:
-		return RemoteObject{Type: "string", Value: val}
-	case int64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case float64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}
-	case int:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	}
-
-	// Complex type — store the raw goja.Value to preserve JS identity.
-	id := s.Store(v)
-
-	if obj, ok := v.(*goja.Object); ok {
-		// Check if it's a DOM node by looking for nodeType property.
-		nodeType := obj.Get("nodeType")
-		if nodeType != nil && !goja.IsUndefined(nodeType) {
-			desc := ""
-			if tn := obj.Get("nodeName"); tn != nil && !goja.IsUndefined(tn) {
-				desc = tn.String()
-			}
-			return RemoteObject{
-				Type:        "object",
-				Subtype:     "node",
-				ClassName:   "Node",
-				Description: desc,
-				ObjectID:    id,
-			}
-		}
-
-		// Check if it's an array.
-		if arr, isArr := exported.([]interface{}); isArr {
-			return RemoteObject{
-				Type:        "object",
-				Subtype:     "array",
-				ClassName:   "Array",
-				Description: fmt.Sprintf("Array(%d)", len(arr)),
-				ObjectID:    id,
-			}
-		}
-
-		// Generic object — use className from goja if available.
-		className := obj.ClassName()
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   className,
-			Description: className,
-			ObjectID:    id,
-		}
-	}
-
-	return RemoteObject{
-		Type:        "object",
-		ClassName:   "Object",
-		Description: "Object",
-		ObjectID:    id,
-	}
+	return ro
 }
 
-// SerializeByValue converts a goja.Value to a RemoteObject that carries a copy
-// of the value, the way JSON.stringify writes it, instead of an objectId.
-func (s *ObjectStore) SerializeByValue(v goja.Value) (RemoteObject, error) {
-	ro := s.SerializeGojaValue(v)
-	obj, ok := v.(*goja.Object)
-	if !ok || ro.ObjectID == "" {
+// Copy converts a value of vm to a RemoteObject that carries the value itself,
+// the way JSON.stringify writes it. Call it within a guard of vm, because this
+// can run code of the page.
+func (s *ObjectStore) Copy(vm *js.VM, v goja.Value) (RemoteObject, error) {
+	ro, isObject := describeValue(vm, v)
+	if !isObject {
 		return ro, nil
 	}
-	s.Release(ro.ObjectID)
-	ro.ObjectID = ""
-	if ro.Subtype == "node" {
-		ro.Value = struct{}{}
-		return ro, nil
-	}
-	data, err := obj.MarshalJSON()
+	text, err := vm.ToJSON(v)
 	if err != nil {
 		return ro, fmt.Errorf("object cannot be returned by value: %w", err)
 	}
-	ro.Value = json.RawMessage(data)
+	if text != "" {
+		ro.Value = json.RawMessage(text)
+	}
 	return ro, nil
 }
 
-// SerializeForConsole converts a list of Go values to RemoteObjects for console events.
-func (s *ObjectStore) SerializeForConsole(args []interface{}) []RemoteObject {
-	result := make([]RemoteObject, len(args))
-	for i, arg := range args {
-		result[i] = s.SerializeValue(arg)
+// describeValue converts what can be said about v without running code of the page.
+// needsStore reports whether that leaves the value itself out.
+func describeValue(vm *js.VM, v goja.Value) (ro RemoteObject, needsStore bool) {
+	if v == nil || goja.IsUndefined(v) {
+		return RemoteObject{Type: "undefined"}, false
 	}
-	return result
+	if goja.IsNull(v) {
+		return RemoteObject{Type: "object", Subtype: "null", Value: json.RawMessage("null")}, false
+	}
+	if _, ok := v.(*goja.Symbol); ok {
+		return RemoteObject{Type: "symbol", Description: vm.Describe(v)}, true
+	}
+	obj, ok := v.(*goja.Object)
+	if !ok {
+		return serializePrimitive(v.Export()), false
+	}
+
+	class := vm.ClassOf(obj)
+	ro = RemoteObject{Type: "object", ClassName: class, Description: class}
+	if n := vm.NodeOf(v); n != nil {
+		ro.Subtype, ro.ClassName, ro.Description = "node", "Node", n.NodeName()
+	} else if class == "Array" {
+		ro.Subtype, ro.Description = "array", fmt.Sprintf("Array(%s)", obj.Get("length")) // never a getter
+	}
+	return ro, true
 }

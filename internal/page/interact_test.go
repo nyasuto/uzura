@@ -2,6 +2,7 @@ package page
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -250,5 +253,39 @@ func TestFulfilledPageSendsNoHints(t *testing.T) {
 	case path := <-hit:
 		t.Errorf("a fulfilled page must not touch the network, got %s", path)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A navigation that takes long must not replace the page that the caller went
+// to in the meantime.
+func TestLaterNavigationWins(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "<title>%s</title>", r.URL.Path)
+		if r.URL.Path == "/slow" {
+			fmt.Fprint(w, `<script>console.log("started"); /(?=a)^(a+)+$/.test("a".repeat(60) + "b")</script>`)
+		}
+	}))
+	defer srv.Close()
+	// Nothing interrupts the match, so /next is there before /slow is done.
+	started := make(chan struct{})
+	p := New(&Options{EnableScripts: true})
+	defer p.Close()
+	p.SetConsoleObserver(func(*js.VM, string, []goja.Value) { close(started) })
+	slow := make(chan error, 1)
+	go func() { slow <- p.Navigate(context.Background(), srv.URL+"/slow") }()
+	<-started
+	if err := p.Navigate(context.Background(), srv.URL+"/next"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-slow:
+		if !errors.Is(err, ErrSuperseded) {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the slow page is still loading")
+	}
+	if got := p.Document().Title(); got != "/next" || p.StrandedBy() != nil {
+		t.Errorf("title = %s, stranded by %v", got, p.StrandedBy())
 	}
 }

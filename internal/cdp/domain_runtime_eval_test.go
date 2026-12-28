@@ -72,7 +72,6 @@ func TestEvaluateWhileAwaiting(t *testing.T) {
 	if resp.Error == nil || !strings.Contains(resp.Error.Message, "navigated") {
 		t.Errorf("error = %+v", resp.Error)
 	}
-	c.collect()
 	if !c.has("Page.frameNavigated") || c.url() != site+"/next" {
 		t.Errorf("the navigation was not reported: %+v", c.events)
 	}

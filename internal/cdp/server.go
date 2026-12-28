@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -182,13 +183,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handle(sess *Session, req Request) {
 	resp, events := s.dispatch(sess, req)
 	resp.SessionID = req.SessionID
-	_ = sess.WriteJSON(resp)
+	messages := []interface{}{resp}
 	for _, evt := range events {
 		if evt.SessionID == "" {
 			evt.SessionID = req.SessionID
 		}
-		_ = sess.WriteJSON(evt)
+		messages = append(messages, evt)
 	}
+	_ = sess.WriteJSON(messages...)
 }
 
 func (s *Server) addSession(sess *Session) {
@@ -222,7 +224,10 @@ func (s *Server) RegisterScope(sessionID string) *handlerScope {
 // RemoveScope removes the handler scope for the given session ID.
 func (s *Server) RemoveScope(sessionID string) {
 	s.mu.Lock()
-	delete(s.scopes, sessionID)
+	if sc, ok := s.scopes[sessionID]; ok {
+		close(sc.removed)
+		delete(s.scopes, sessionID)
+	}
 	s.mu.Unlock()
 }
 
@@ -246,7 +251,16 @@ func (s *Server) Broadcast(method string, params interface{}) {
 	}
 }
 
-func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
+// dispatch calls the handler for req. A panic in there, which can come from
+// deep inside the engine, costs this request and not the other pages.
+func (s *Server) dispatch(sess *Session, req Request) (resp Response, events []Event) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[CDP] %s failed: %v\n%s", req.Method, r, debug.Stack())
+			resp = Response{ID: req.ID, Error: &RPCError{Code: -32603, Message: "internal error"}}
+			events = nil
+		}
+	}()
 	if s.debugLog {
 		log.Printf("[CDP] → %s (id=%d session=%q)", req.Method, req.ID, req.SessionID)
 	}
@@ -267,7 +281,7 @@ func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
 		h, sh, found := sc.lookup(req.Method)
 		if found {
 			if sh != nil {
-				result, events, err := sh(sess, req.Params)
+				result, events, err := sh(sess.target(req.SessionID, sc.removed), req.Params)
 				if err != nil {
 					return Response{
 						ID:    req.ID,

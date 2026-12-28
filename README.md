@@ -79,7 +79,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 | `browse` | URL を開いてコンテンツ取得。`page_id` を返す | `url`, `format` (text/html/json/markdown), `max_length`, `reload` |
 | `semantic_tree` | ページの構造化表現を取得 | `page_id`, `max_depth` |
 | `query` | CSS セレクターで要素を検索 | `page_id`, `selector`, `attribute`, `limit`, `offset` |
-| `evaluate` | 渡した JavaScript をページ上で実行 | `page_id`, `script`, `format` (result/markdown) |
+| `evaluate` | 渡した JavaScript をページ上で実行。結果のオブジェクトは JSON で返す | `page_id`, `script`, `format` (result/markdown) |
 | `interact` | 要素のクリック・フォーム入力・フォーム送信 | `page_id`, `selector`, `action` (click/fill/submit), `value` |
 | `close_page` | 保持しているページを閉じて、Cookie を破棄 | `page_id` |
 
@@ -139,7 +139,7 @@ script が内容を作るページなど、既定で足りないときは `js: t
 - `js: true` のページと既定のページは、同じ URL でも別に保持します。`url` で続けるときは同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
 - インターネット上のページは、LAN や `localhost` 宛ての通信ができません（外部 script の読み込み、script によるページ移動、favicon と CSS の先読み）。この機械のインターフェースに付いた公開アドレスにも届きません。ルーターやクラウドの NAT の外側にある公開アドレスと、近くの機器に付いた公開 IPv6 アドレスは対象外です。
-- 次の移動は止めません。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するとき（その script が呼んだページ側の関数の移動も、区別できないので含みます）。開いたページ自体が LAN、`localhost`、この機械にある場合も、手元の開発サーバーを見られるように止めません。
+- 次の移動は止めません。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するとき（その script が動かしたページ側の関数や getter の移動も、区別できないので含みます）。開いたページ自体が LAN、`localhost`、この機械にある場合も、手元の開発サーバーを見られるように止めません。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
 
 ### CLI

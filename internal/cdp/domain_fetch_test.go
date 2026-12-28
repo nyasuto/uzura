@@ -11,8 +11,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nyasuto/uzura/internal/cdp"
-	"github.com/nyasuto/uzura/internal/network"
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 // startFetchServer creates a CDP server with Fetch + Page + Network domains wired up.
@@ -22,24 +20,8 @@ func startFetchServer(t *testing.T, handler http.Handler) (srv *cdp.Server, html
 	htmlSrv = httptest.NewServer(handler)
 	t.Cleanup(htmlSrv.Close)
 
-	nd := cdp.NewNetworkDomain(nil)
-	fd := cdp.NewFetchDomain(nil)
-
-	fetcher := network.NewFetcher(nil)
-	p := page.New(&page.Options{
-		Fetcher:            fetcher,
-		NetworkObserver:    nd.Observer(),
-		RequestInterceptor: fd.Interceptor(),
-	})
-	nd.SetPage(p)
-	fd.SetPage(p)
-
-	pageDomain := cdp.NewPageDomain(p)
-
 	s := cdp.NewServer(cdp.WithAddr(":0"))
-	pageDomain.Register(s)
-	nd.Register(s)
-	fd.Register(s)
+	cdp.Setup(s, cdp.SetupOptions{})
 
 	ctx := context.Background()
 	if err := s.Start(ctx); err != nil {

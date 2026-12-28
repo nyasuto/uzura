@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/dop251/goja"
@@ -13,6 +14,8 @@ import (
 
 // promisePoll is how often an awaited promise is looked at.
 const promisePoll = 10 * time.Millisecond
+
+var promiseType = reflect.TypeFor[*goja.Promise]()
 
 // errContextDestroyed has the message that clients expect when the page
 // navigates while they wait for a script.
@@ -36,10 +39,10 @@ func (d *RuntimeDomain) run(ctx context.Context, await, byValue bool, script fun
 	finish := func(v goja.Value) (err error) {
 		done = true
 		if byValue {
-			out.result, err = d.objects.SerializeByValue(v)
+			out.result, err = d.objects.Copy(owner, v)
 			return err
 		}
-		out.result = d.objects.SerializeGojaValue(v)
+		out.result = d.objects.Reference(owner, v)
 		return nil
 	}
 	check := func() error {
@@ -47,27 +50,30 @@ func (d *RuntimeDomain) run(ctx context.Context, await, byValue bool, script fun
 		case goja.PromiseStateFulfilled:
 			return finish(promise.Result())
 		case goja.PromiseStateRejected:
-			done, out.thrown = true, promise.Result().String()
+			done, out.thrown = true, owner.Describe(promise.Result())
 		}
 		return nil
 	}
 	start := func(vm *js.VM) error {
 		owner = vm
-		d.objects.UseVM(vm)
-		return vm.Guard(ctx, func() error {
-			v, err := script(vm)
-			var exception *goja.Exception
-			if errors.As(err, &exception) || isSyntaxError(err) {
-				done, out.thrown = true, err.Error()
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if obj, ok := v.(*goja.Object); ok && await {
-				if promise, ok = obj.Export().(*goja.Promise); ok {
-					return check()
-				}
+		var v goja.Value
+		err := vm.Guard(ctx, func() (err error) {
+			v, err = script(vm)
+			return err
+		})
+		var exception *js.ScriptError
+		if errors.As(err, &exception) || isSyntaxError(err) {
+			done, out.thrown = true, err.Error()
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return vm.GuardPage(ctx, func() error {
+			// Only a promise may be exported, see js.VM.ToJSON.
+			if obj, ok := v.(*goja.Object); ok && await && obj.ExportType() == promiseType {
+				promise, _ = obj.Export().(*goja.Promise)
+				return check()
 			}
 			return finish(v)
 		})
@@ -76,12 +82,15 @@ func (d *RuntimeDomain) run(ctx context.Context, await, byValue bool, script fun
 		if vm != owner {
 			return errContextDestroyed
 		}
-		return vm.Guard(ctx, check)
+		return vm.GuardPage(ctx, check)
 	}
 
 	for step := start; ; step = poll {
 		// Other requests use the page while this one waits for the promise.
 		navigated, err := d.page.Run(ctx, 0, step)
+		if errors.Is(err, js.ErrDocumentGone) {
+			err = errContextDestroyed
+		}
 		if navigated {
 			out.events = d.navigationEvents()
 			if !done {
@@ -130,14 +139,23 @@ func (d *RuntimeDomain) callFunctionOn(sess *Session, params json.RawMessage) (j
 		FunctionDeclaration string `json:"functionDeclaration"`
 		ObjectID            string `json:"objectId"`
 		Arguments           []struct {
-			Value    *json.RawMessage `json:"value"`
-			ObjectID string           `json:"objectId"`
+			Value          json.RawMessage `json:"value"` // nil if missing, unlike null
+			Unserializable string          `json:"unserializableValue"`
+			ObjectID       string          `json:"objectId"`
 		} `json:"arguments"`
 		ReturnByValue bool `json:"returnByValue"`
 		AwaitPromise  bool `json:"awaitPromise"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
+	}
+
+	ids := []string{p.ObjectID}
+	for _, arg := range p.Arguments {
+		ids = append(ids, arg.ObjectID)
+	}
+	if err := d.awaitObjects(sess.ctx, ids...); err != nil {
+		return nil, nil, err
 	}
 
 	out, err := d.run(sess.ctx, p.AwaitPromise, p.ReturnByValue, func(vm *js.VM) (goja.Value, error) {
@@ -157,9 +175,14 @@ func (d *RuntimeDomain) callFunctionOn(sess *Session, params json.RawMessage) (j
 				if args[i], err = d.objects.Value(vm, arg.ObjectID); err != nil {
 					return nil, fmt.Errorf("argument: %w", err)
 				}
+			case arg.Unserializable != "":
+				var err error
+				if args[i], err = vm.EvalRaw(arg.Unserializable); err != nil {
+					return nil, err
+				}
 			case arg.Value != nil:
 				var err error
-				if args[i], err = vm.EvalRaw("(" + string(*arg.Value) + ")"); err != nil {
+				if args[i], err = vm.EvalRaw("(" + string(arg.Value) + ")"); err != nil {
 					return nil, err
 				}
 			}
@@ -186,7 +209,7 @@ func (d *RuntimeDomain) evaluationResult(out outcome) map[string]interface{} {
 		return map[string]interface{}{"result": out.result}
 	}
 	return map[string]interface{}{
-		"result":           d.objects.SerializeValue(out.thrown),
+		"result":           RemoteObject{Type: "string", Value: out.thrown},
 		"exceptionDetails": d.buildExceptionDetails(out.thrown),
 	}
 }

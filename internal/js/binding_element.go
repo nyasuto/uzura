@@ -11,8 +11,7 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 	if obj, ok := b.wrappers[el]; ok {
 		return obj
 	}
-	obj := b.vm.runtime.NewObject()
-	b.wrappers[el] = obj
+	obj := b.newWrapper(el)
 	if b.boxes != nil {
 		_ = obj.SetPrototype(b.boxes.prototype(el))
 	}
@@ -124,9 +123,21 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 	b.addClassListProperty(obj, el)
 	b.addDatasetProperty(obj, el)
 	b.addEventTargetMethods(obj, el)
-	_ = obj.Set("_goNode", el)
 
-	return b.vm.runtime.ToValue(obj)
+	return obj
+}
+
+// newWrapper returns the empty script object that stands for n from now on.
+func (b *docBinder) newWrapper(n dom.Node) *goja.Object {
+	rt := b.vm.runtime
+	obj := rt.NewObject()
+	b.wrappers[n] = obj
+	b.nodes[obj] = n
+	// JSON.stringify writes a node as {}, as in a browser, where nodes have no
+	// properties of their own. Here they do, and these form cycles.
+	_ = obj.DefineDataProperty("toJSON", rt.ToValue(func(goja.FunctionCall) goja.Value { return rt.NewObject() }),
+		goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	return obj
 }
 
 func (b *docBinder) wrapElementList(elems []*dom.Element) goja.Value {
@@ -287,7 +298,7 @@ func (b *docBinder) wrapNode(n dom.Node) goja.Value {
 		if v == b.window {
 			return b.vm.runtime.GlobalObject()
 		}
-		return b.vm.runtime.Get("document")
+		return b.wrappers[b.doc]
 	case *dom.DocumentFragment:
 		return b.wrapFragment(v)
 	default:
@@ -296,7 +307,10 @@ func (b *docBinder) wrapNode(n dom.Node) goja.Value {
 }
 
 func (b *docBinder) wrapTextNode(tn *dom.Text) goja.Value {
-	obj := b.vm.runtime.NewObject()
+	if obj, ok := b.wrappers[tn]; ok {
+		return obj
+	}
+	obj := b.newWrapper(tn)
 	_ = obj.DefineAccessorProperty("textContent",
 		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			return b.vm.runtime.ToValue(tn.TextContent())
@@ -306,25 +320,39 @@ func (b *docBinder) wrapTextNode(tn *dom.Text) goja.Value {
 			return goja.Undefined()
 		}),
 		goja.FLAG_FALSE, goja.FLAG_TRUE)
-	_ = obj.Set("_goNode", tn)
-	return b.vm.runtime.ToValue(obj)
+	return obj
 }
 
 func (b *docBinder) wrapFragment(frag *dom.DocumentFragment) goja.Value {
-	obj := b.vm.runtime.NewObject()
+	if obj, ok := b.wrappers[frag]; ok {
+		return obj
+	}
+	obj := b.newWrapper(frag)
 	b.addNodeMethods(obj, frag)
-	_ = obj.Set("_goNode", frag)
-	return b.vm.runtime.ToValue(obj)
+	return obj
 }
 
-// unwrapNode extracts the Go dom.Node from a JS wrapper object.
+// unwrapNode is mustBeNode for nodes that can be moved around, which the
+// document cannot.
 func (b *docBinder) unwrapNode(v goja.Value) dom.Node {
-	obj := v.ToObject(b.vm.runtime)
-	goNode := obj.Get("_goNode")
-	if goNode != nil && !goja.IsUndefined(goNode) && !goja.IsNull(goNode) {
-		if n, ok := goNode.Export().(dom.Node); ok {
-			return n
-		}
+	n := b.mustBeNode(v)
+	if n == dom.Node(b.doc) {
+		panic(b.vm.runtime.NewTypeError("argument is the document"))
+	}
+	return n
+}
+
+// mustBeNode returns the node that v stands for, or throws a TypeError.
+func (b *docBinder) mustBeNode(v goja.Value) dom.Node {
+	if n := b.nodeOf(v); n != nil {
+		return n
 	}
 	panic(b.vm.runtime.NewTypeError("argument is not a DOM node"))
+}
+
+// nodeOf returns the node that v stands for, or nil. It looks at no property
+// of v, so it runs no code of the page and cannot be deceived by it.
+func (b *docBinder) nodeOf(v goja.Value) dom.Node {
+	obj, _ := v.(*goja.Object)
+	return b.nodes[obj]
 }

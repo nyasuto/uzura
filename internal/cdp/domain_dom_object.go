@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/nyasuto/uzura/internal/js"
 )
 
-func (d *DOMDomain) describeNode(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) describeNode(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID        int    `json:"nodeId"`
 		BackendNodeID int    `json:"backendNodeId"`
@@ -19,27 +20,18 @@ func (d *DOMDomain) describeNode(_ *Session, params json.RawMessage) (json.RawMe
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	// Resolve node from any of the provided identifiers.
 	var n dom.Node
+	var err error
 	switch {
-	case p.NodeID != 0:
-		n = d.store.Lookup(p.NodeID)
-	case p.BackendNodeID != 0:
-		n = d.store.Lookup(p.BackendNodeID)
 	case p.ObjectID != "":
-		var err error
-		if n, err = d.nodeOfObject(p.ObjectID); err != nil {
-			return nil, nil, err
-		}
+		n, err = d.nodeOfObject(vm, p.ObjectID)
+	case p.NodeID != 0 || p.BackendNodeID != 0:
+		n, err = d.node(vm, cmp.Or(p.NodeID, p.BackendNodeID))
+	default:
+		n, err = d.document(vm)
 	}
-
-	// If we still don't have a node, try to resolve from the document root.
-	if n == nil && d.page.Document() != nil {
-		n = d.page.Document()
-	}
-
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found")
+	if err != nil {
+		return nil, nil, err
 	}
 
 	depth := 0
@@ -53,23 +45,24 @@ func (d *DOMDomain) describeNode(_ *Session, params json.RawMessage) (json.RawMe
 }
 
 // nodeOfObject returns the node that a remote object stands for.
-func (d *DOMDomain) nodeOfObject(objectID string) (n dom.Node, err error) {
-	err = d.page.WithVM(func(vm *js.VM) error {
-		v, valueErr := d.objects.Value(vm, objectID)
-		if valueErr != nil {
-			return valueErr
-		}
-		if n = vm.NodeOf(v); n == nil {
-			return fmt.Errorf("object is not a node: %s", objectID)
-		}
-		return nil
-	})
-	return n, err
+func (d *DOMDomain) nodeOfObject(vm *js.VM, objectID string) (dom.Node, error) {
+	if _, err := d.document(vm); err != nil { // to which the ID of the node will belong
+		return nil, err
+	}
+	v, err := d.objects.Value(vm, objectID)
+	if err != nil {
+		return nil, err
+	}
+	n := vm.NodeOf(v)
+	if n == nil {
+		return nil, fmt.Errorf("object is not a node: %s", objectID)
+	}
+	return n, nil
 }
 
 // resolveNode returns the remote object for a node, the reverse of
 // describeNode. Clients use the two to move a handle between worlds.
-func (d *DOMDomain) resolveNode(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) resolveNode(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID        int `json:"nodeId"`
 		BackendNodeID int `json:"backendNodeId"`
@@ -77,24 +70,12 @@ func (d *DOMDomain) resolveNode(_ *Session, params json.RawMessage) (json.RawMes
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
-	id := p.NodeID
-	if id == 0 {
-		id = p.BackendNodeID
-	}
-	n := d.store.Lookup(id)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", id)
-	}
-
-	var object RemoteObject
-	err := d.page.WithVM(func(vm *js.VM) error {
-		d.objects.UseVM(vm)
-		object = d.objects.SerializeGojaValue(vm.WrapNode(n))
-		return nil
-	})
+	n, err := d.node(vm, cmp.Or(p.NodeID, p.BackendNodeID))
 	if err != nil {
 		return nil, nil, err
 	}
+
+	object := d.objects.Reference(vm, vm.WrapNode(n))
 	r, err := json.Marshal(map[string]interface{}{"object": object})
 	return r, nil, err
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nyasuto/uzura/internal/css"
+	"github.com/nyasuto/uzura/internal/dom"
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
@@ -28,7 +29,8 @@ const (
 	maxClientRedirects = 10
 )
 
-// document is a fetched response that is about to become the current page.
+// document is a fetched response: one that is about to become the current page,
+// or a script of it.
 type document struct {
 	loaderID string // ID of the request that fetched it
 	body     []byte
@@ -49,6 +51,15 @@ type document struct {
 // script that then leads nowhere does not make it fail; the page stays at the
 // last document that did load, and StrandedBy tells why.
 func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	p.mu.Lock()
+	if p.stopNavigation != nil {
+		p.stopNavigation(ErrSuperseded)
+	}
+	p.stopNavigation = stop
+	p.mu.Unlock()
+
 	for hops := 0; ; hops++ {
 		var next *js.Navigation
 		if hops > maxClientRedirects {
@@ -62,6 +73,9 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 		case p.IsClosed():
 			// Whatever the error is, there is no document to return to.
 			return moved, ErrPageClosed
+		case errors.Is(context.Cause(ctx), ErrSuperseded):
+			// What the page shows now is up to the other navigation.
+			return moved, ErrSuperseded
 		case err == nil && next == nil:
 			return true, nil
 		case err == nil:
@@ -135,13 +149,37 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 		next = vm.TakeNavigation()
 	}
 
+	pageCtx, err := p.publish(ctx, d, doc, vm)
+	if err != nil {
+		if vm != nil {
+			vm.End()
+		}
+		return nil, err
+	}
+
+	// Fire background resource hint requests to mimic browser behavior.
+	if !d.mocked {
+		go p.sendResourceHints(pageCtx, d, resourceURLs)
+	}
+	return next, nil
+}
+
+// publish makes d the current document and returns the context of the page. It
+// fails if the page was closed, or if ctx belongs to an outdated navigation.
+func (p *Page) publish(ctx context.Context, d *document, doc *dom.Document, vm *js.VM) (pageCtx context.Context, err error) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return nil, ErrPageClosed
 	}
+	if errors.Is(context.Cause(ctx), ErrSuperseded) {
+		return nil, ErrSuperseded
+	}
+	if p.vm != nil {
+		defer p.vm.End() // it is bound to the previous document
+	}
 	p.doc = doc
-	p.vm = vm // the previous VM is bound to the previous document
+	p.vm = vm
 	p.url = d.url
 	p.loaderID = d.loaderID
 	p.private = d.private
@@ -149,14 +187,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
 	p.strandedBy = nil
-	pageCtx := p.ctx
-	p.mu.Unlock()
-
-	// Fire background resource hint requests to mimic browser behavior.
-	if !d.mocked {
-		go p.sendResourceHints(pageCtx, d, resourceURLs)
-	}
-	return next, nil
+	return p.ctx, nil
 }
 
 // runScripts runs the page's scripts within their time limit. The external
@@ -192,16 +223,36 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 // fetchScript downloads an external script. A request interceptor can block,
 // redirect or replace it, like any other request.
 func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (string, error) {
-	headers := network.SiteHeaders(scriptURL, d.url)
-	fetcher := p.pageFetcher(d.private)
-
-	result, err := p.interceptScript(ctx, scriptURL)
+	reqID := newRequestID()
+	script, err := p.observed(NetworkEvent{
+		RequestID: reqID,
+		Resource:  ResourceScript,
+		LoaderID:  d.loaderID, DocumentURL: d.url,
+		URL:    scriptURL,
+		Method: http.MethodGet,
+	}, func() (*document, error) { return p.requestScript(ctx, reqID, scriptURL, d) })
 	if err != nil {
 		return "", fmt.Errorf("script %s: %w", scriptURL, err)
 	}
+	if script.status < 200 || script.status > 299 {
+		return "", fmt.Errorf("script %s: HTTP %d", scriptURL, script.status)
+	}
+	return string(script.body), nil
+}
+
+// requestScript gets a script of d from the network or from the request
+// interceptor. Its caller reports the outcome, see observed.
+func (p *Page) requestScript(ctx context.Context, reqID, scriptURL string, d *document) (*document, error) {
+	headers := network.SiteHeaders(scriptURL, d.url)
+	fetcher := p.pageFetcher(d.private)
+
+	result, err := p.interceptScript(ctx, reqID, scriptURL)
+	if err != nil {
+		return nil, err
+	}
 	switch result.Action {
 	case InterceptFulfill:
-		return string(result.ResponseBody), nil
+		return fulfilledDocument(reqID, scriptURL, result, d.private), nil
 	case InterceptContinue:
 		if result.URL != "" && result.URL != scriptURL {
 			scriptURL = result.URL
@@ -211,7 +262,17 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (
 			headers[k] = v
 		}
 	}
-	return fetcher.FetchScript(ctx, scriptURL, headers)
+	resp, src, err := fetcher.FetchScript(ctx, scriptURL, headers)
+	if err != nil {
+		return nil, err
+	}
+	return &document{
+		body:        src,
+		responseURL: resp.Request.URL.String(),
+		headers:     resp.Header,
+		status:      resp.StatusCode,
+		mimeType:    mimeFromHeader(resp.Header),
+	}, nil
 }
 
 // pageFetcher returns the fetcher for what a page requests on its own: with
@@ -227,14 +288,15 @@ func (p *Page) pageFetcher(private bool) *network.Fetcher {
 
 // interceptScript asks the interceptor about a script. Scripts are fetched in
 // parallel, but an interceptor only ever has to handle one request at a time.
-func (p *Page) interceptScript(ctx context.Context, scriptURL string) (*InterceptResult, error) {
+func (p *Page) interceptScript(ctx context.Context, reqID, scriptURL string) (*InterceptResult, error) {
 	p.scriptInterceptMu.Lock()
 	defer p.scriptInterceptMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return p.intercept(ctx, InterceptedRequest{
-		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
+		RequestID: reqID,
+		Resource:  ResourceScript,
 		URL:       scriptURL,
 		Method:    http.MethodGet,
 		Stage:     StageRequest,

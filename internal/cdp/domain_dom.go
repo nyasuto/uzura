@@ -2,21 +2,17 @@ package cdp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/nyasuto/uzura/internal/dom"
-	"github.com/nyasuto/uzura/internal/page"
+	"github.com/nyasuto/uzura/internal/js"
 )
 
 // DOMDomain handles CDP DOM domain methods.
 type DOMDomain struct {
 	*pageState
 	store *NodeStore
-}
-
-// NewDOMDomain creates a DOMDomain wrapping the given page.
-func NewDOMDomain(p *page.Page) *DOMDomain {
-	return newDOMDomain(newPageState(p))
 }
 
 func newDOMDomain(s *pageState) *DOMDomain {
@@ -26,22 +22,65 @@ func newDOMDomain(s *pageState) *DOMDomain {
 // Register adds DOM domain handlers to the registry.
 func (d *DOMDomain) Register(r HandlerRegistry) {
 	r.HandleSession("DOM.enable", d.enable)
-	r.HandleSession("DOM.getDocument", d.getDocument)
-	r.HandleSession("DOM.querySelector", d.querySelector)
-	r.HandleSession("DOM.querySelectorAll", d.querySelectorAll)
-	r.HandleSession("DOM.getOuterHTML", d.getOuterHTML)
-	r.HandleSession("DOM.setOuterHTML", d.setOuterHTML)
-	r.HandleSession("DOM.getAttributes", d.getAttributes)
-	r.HandleSession("DOM.describeNode", d.describeNode)
-	r.HandleSession("DOM.resolveNode", d.resolveNode)
-	r.HandleSession("DOM.setAttributeValue", d.setAttributeValue)
-	r.HandleSession("DOM.removeAttribute", d.removeAttribute)
-	r.HandleSession("DOM.requestChildNodes", d.requestChildNodes)
+	for method, handler := range map[string]nodeHandler{
+		"DOM.getDocument":       d.getDocument,
+		"DOM.querySelector":     d.querySelector,
+		"DOM.querySelectorAll":  d.querySelectorAll,
+		"DOM.getOuterHTML":      d.getOuterHTML,
+		"DOM.setOuterHTML":      d.setOuterHTML,
+		"DOM.getAttributes":     d.getAttributes,
+		"DOM.describeNode":      d.describeNode,
+		"DOM.resolveNode":       d.resolveNode,
+		"DOM.setAttributeValue": d.setAttributeValue,
+		"DOM.removeAttribute":   d.removeAttribute,
+		"DOM.requestChildNodes": d.requestChildNodes,
+	} {
+		r.HandleSession(method, d.exclusive(handler))
+	}
 }
 
-// Store returns the NodeStore for external access (e.g., after navigation reset).
-func (d *DOMDomain) Store() *NodeStore {
-	return d.store
+// nodeHandler processes a method that reads or changes the document. It has
+// exclusive use of vm, and with that of the document.
+type nodeHandler func(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error)
+
+func (d *DOMDomain) exclusive(h nodeHandler) SessionHandler {
+	return func(sess *Session, params json.RawMessage) (result json.RawMessage, events []Event, err error) {
+		var p struct {
+			ObjectID string `json:"objectId"` // some of the methods have it
+		}
+		_ = json.Unmarshal(params, &p) // which h does again
+		if waitErr := d.awaitObjects(sess.ctx, p.ObjectID); waitErr != nil {
+			return nil, nil, waitErr
+		}
+		err = d.withVM(sess.ctx, func(vm *js.VM) (err error) {
+			result, events, err = h(vm, params)
+			return err
+		})
+		return result, events, err
+	}
+}
+
+// document returns the document of vm. IDs of nodes from earlier ones are
+// not valid any more.
+func (d *DOMDomain) document(vm *js.VM) (*dom.Document, error) {
+	doc := vm.Document()
+	if doc == nil {
+		return nil, errors.New("no document loaded")
+	}
+	d.store.UseDocument(doc)
+	return doc, nil
+}
+
+// node returns the node of the document of vm with the given ID.
+func (d *DOMDomain) node(vm *js.VM, id int) (dom.Node, error) {
+	if _, err := d.document(vm); err != nil {
+		return nil, err
+	}
+	n := d.store.Lookup(id)
+	if n == nil {
+		return nil, fmt.Errorf("node not found: %d", id)
+	}
+	return n, nil
 }
 
 func (d *DOMDomain) enable(_ *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
@@ -49,10 +88,10 @@ func (d *DOMDomain) enable(_ *Session, _ json.RawMessage) (json.RawMessage, []Ev
 	return r, nil, err
 }
 
-func (d *DOMDomain) getDocument(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
-	doc := d.page.Document()
-	if doc == nil {
-		return nil, nil, fmt.Errorf("no document loaded")
+func (d *DOMDomain) getDocument(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
+	doc, err := d.document(vm)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var p struct {
@@ -66,13 +105,12 @@ func (d *DOMDomain) getDocument(_ *Session, params json.RawMessage) (json.RawMes
 		depth = *p.Depth
 	}
 
-	d.store.Reset()
 	node := d.serializeNode(doc, depth)
 	r, err := json.Marshal(map[string]interface{}{"root": node})
 	return r, nil, err
 }
 
-func (d *DOMDomain) querySelector(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) querySelector(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID   int    `json:"nodeId"`
 		Selector string `json:"selector"`
@@ -81,9 +119,9 @@ func (d *DOMDomain) querySelector(_ *Session, params json.RawMessage) (json.RawM
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var found *dom.Element
@@ -108,7 +146,7 @@ func (d *DOMDomain) querySelector(_ *Session, params json.RawMessage) (json.RawM
 	return r, nil, err
 }
 
-func (d *DOMDomain) querySelectorAll(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) querySelectorAll(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID   int    `json:"nodeId"`
 		Selector string `json:"selector"`
@@ -117,9 +155,9 @@ func (d *DOMDomain) querySelectorAll(_ *Session, params json.RawMessage) (json.R
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var elems []*dom.Element
@@ -144,7 +182,7 @@ func (d *DOMDomain) querySelectorAll(_ *Session, params json.RawMessage) (json.R
 	return r, nil, err
 }
 
-func (d *DOMDomain) getOuterHTML(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) getOuterHTML(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID int `json:"nodeId"`
 	}
@@ -152,9 +190,9 @@ func (d *DOMDomain) getOuterHTML(_ *Session, params json.RawMessage) (json.RawMe
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	html := dom.OuterHTML(n)
@@ -162,7 +200,7 @@ func (d *DOMDomain) getOuterHTML(_ *Session, params json.RawMessage) (json.RawMe
 	return r, nil, err
 }
 
-func (d *DOMDomain) setOuterHTML(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) setOuterHTML(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID    int    `json:"nodeId"`
 		OuterHTML string `json:"outerHTML"`
@@ -171,9 +209,9 @@ func (d *DOMDomain) setOuterHTML(_ *Session, params json.RawMessage) (json.RawMe
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	elem, ok := n.(*dom.Element)
@@ -186,14 +224,14 @@ func (d *DOMDomain) setOuterHTML(_ *Session, params json.RawMessage) (json.RawMe
 		return nil, nil, fmt.Errorf("cannot replace root element")
 	}
 
-	if err := elem.SetInnerHTML(p.OuterHTML); err != nil {
+	if err = elem.SetInnerHTML(p.OuterHTML); err != nil {
 		return nil, nil, fmt.Errorf("setOuterHTML: %w", err)
 	}
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
 }
 
-func (d *DOMDomain) getAttributes(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) getAttributes(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID int `json:"nodeId"`
 	}
@@ -201,9 +239,9 @@ func (d *DOMDomain) getAttributes(_ *Session, params json.RawMessage) (json.RawM
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	elem, ok := n.(*dom.Element)
@@ -220,7 +258,7 @@ func (d *DOMDomain) getAttributes(_ *Session, params json.RawMessage) (json.RawM
 	return r, nil, err
 }
 
-func (d *DOMDomain) setAttributeValue(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) setAttributeValue(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID int    `json:"nodeId"`
 		Name   string `json:"name"`
@@ -230,9 +268,9 @@ func (d *DOMDomain) setAttributeValue(_ *Session, params json.RawMessage) (json.
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	elem, ok := n.(*dom.Element)
@@ -245,7 +283,7 @@ func (d *DOMDomain) setAttributeValue(_ *Session, params json.RawMessage) (json.
 	return r, nil, err
 }
 
-func (d *DOMDomain) removeAttribute(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) removeAttribute(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID int    `json:"nodeId"`
 		Name   string `json:"name"`
@@ -254,9 +292,9 @@ func (d *DOMDomain) removeAttribute(_ *Session, params json.RawMessage) (json.Ra
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	elem, ok := n.(*dom.Element)
@@ -269,7 +307,7 @@ func (d *DOMDomain) removeAttribute(_ *Session, params json.RawMessage) (json.Ra
 	return r, nil, err
 }
 
-func (d *DOMDomain) requestChildNodes(sess *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+func (d *DOMDomain) requestChildNodes(vm *js.VM, params json.RawMessage) (json.RawMessage, []Event, error) {
 	var p struct {
 		NodeID int  `json:"nodeId"`
 		Depth  *int `json:"depth"`
@@ -278,9 +316,9 @@ func (d *DOMDomain) requestChildNodes(sess *Session, params json.RawMessage) (js
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	n := d.store.Lookup(p.NodeID)
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found: %d", p.NodeID)
+	n, err := d.node(vm, p.NodeID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	depth := 1

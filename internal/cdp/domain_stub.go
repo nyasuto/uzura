@@ -48,6 +48,9 @@ func registerStubs(s *Server) {
 	// fetcher is tracked separately.
 	s.Handle("Network.setUserAgentOverride", empty)
 
+	// There is no cache. Puppeteer turns it off to intercept requests.
+	s.Handle("Network.setCacheDisabled", empty)
+
 	// ServiceWorker stubs.
 	s.Handle("ServiceWorker.enable", empty)
 
