@@ -3,7 +3,6 @@ package js
 import (
 	"fmt"
 	"math/big"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -115,7 +114,8 @@ func (b *docBinder) inputProblems(el *dom.Element) []problem {
 	}
 
 	var found []problem
-	if format, ok := valueFormats[kind]; ok && value != "" && !format.valid(value) {
+	format, onScale := valueFormats[kind]
+	if onScale && value != "" && format.parse(value) == nil {
 		// A browser drops such a value when it comes from the page.
 		if e := b.edited[el]; e != nil && e.byUser {
 			return []problem{{"badInput", "Please enter a valid value, such as " + format.example + "."}}
@@ -138,12 +138,12 @@ func (b *docBinder) inputProblems(el *dom.Element) []problem {
 			}
 		}
 	case "url":
-		if u, err := url.Parse(strings.TrimSpace(value)); err != nil || u.Scheme == "" || (u.Host == "" && u.Opaque == "") {
+		if !isURL(value) {
 			found = append(found, problem{"typeMismatch", "Please enter a URL."})
 		}
 	}
-	if _, ok := valueFormats[kind]; ok {
-		return append(found, b.rangeProblems(el, kind, value)...)
+	if onScale {
+		return b.rangeProblems(el, format, value)
 	}
 	if pattern := el.GetAttribute("pattern"); pattern != "" {
 		for _, v := range emails(el, value) {
@@ -175,39 +175,50 @@ func (b *docBinder) lengthProblems(el *dom.Element, value string) []problem {
 	return nil
 }
 
-// rangeProblems checks min, max and step.
-func (b *docBinder) rangeProblems(el *dom.Element, kind, value string) []problem {
-	low, high := el.GetAttribute("min"), el.GetAttribute("max")
-	format := valueFormats[kind]
-	if format.valid(low) && format.less(value, low) {
-		return []problem{{"rangeUnderflow", "Value must be " + low + " or " + format.after + "."}}
+// rangeProblems checks min, max and step for a value that format can parse.
+func (b *docBinder) rangeProblems(el *dom.Element, format valueFormat, text string) []problem {
+	minText, maxText := el.GetAttribute("min"), el.GetAttribute("max")
+	value, low, high := format.parse(text), format.parse(minText), format.parse(maxText)
+	tooLow := low != nil && value.Cmp(low) < 0
+	tooHigh := high != nil && value.Cmp(high) > 0
+	switch {
+	case format.periodic && low != nil && high != nil && low.Cmp(high) > 0:
+		if tooLow && tooHigh {
+			return []problem{{"rangeUnderflow", fmt.Sprintf("Value must be %s or %s, or %s or %s.", minText, format.after, maxText, format.before)}}
+		}
+	case tooLow:
+		return []problem{{"rangeUnderflow", "Value must be " + minText + " or " + format.after + "."}}
+	case tooHigh:
+		return []problem{{"rangeOverflow", "Value must be " + maxText + " or " + format.before + "."}}
 	}
-	if format.valid(high) && format.less(high, value) {
-		return []problem{{"rangeOverflow", "Value must be " + high + " or " + format.before + "."}}
-	}
-	if kind != "number" {
-		return nil
-	}
+	return b.stepProblems(el, format, value)
+}
 
-	step, base := big.NewRat(1, 1), new(big.Rat)
-	if raw := strings.ToLower(strings.TrimSpace(el.GetAttribute("step"))); raw == "any" {
+// stepProblems checks step, which is counted from min or else from the value
+// that the page wrote.
+func (b *docBinder) stepProblems(el *dom.Element, format valueFormat, value *big.Rat) []problem {
+	stepText := strings.TrimSpace(el.GetAttribute("step"))
+	if strings.EqualFold(stepText, "any") {
 		return nil
-	} else if s := parseNumber(raw); s != nil && s.Sign() > 0 {
-		step = s
+	}
+	step := parseNumber(stepText)
+	if step == nil || step.Sign() <= 0 {
+		step, stepText = big.NewRat(format.step, 1), strconv.FormatInt(format.step, 10)
 	}
 	initial := el.GetAttribute("value")
 	if e := b.edited[el]; e != nil {
 		initial = e.initial
 	}
-	for _, raw := range []string{low, initial} {
-		if n := parseNumber(raw); n != nil {
-			base = n
+	base := format.origin
+	for _, text := range []string{el.GetAttribute("min"), initial} {
+		if format.parse(text) != nil {
+			base = text
 			break
 		}
 	}
-	steps := new(big.Rat).Quo(new(big.Rat).Sub(parseNumber(value), base), step)
-	if !steps.IsInt() {
-		return []problem{{"stepMismatch", fmt.Sprintf("Please enter a valid value: %s plus a multiple of %s.", decimal(base), decimal(step))}}
+	distance := new(big.Rat).Sub(value, format.parse(base))
+	if !distance.Quo(distance, step).IsInt() {
+		return []problem{{"stepMismatch", fmt.Sprintf("Please enter a valid value: %s plus a multiple of %s%s.", base, stepText, format.unit)}}
 	}
 	return nil
 }
