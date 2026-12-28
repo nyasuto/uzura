@@ -15,6 +15,9 @@ type Navigation struct {
 	URL         string
 	Body        []byte
 	ContentType string
+	// ByScript is set if the page asked for this on its own, as opposed to
+	// while handling a click, a submission or a script of the caller.
+	ByScript bool
 }
 
 // SetURL sets the URL of the bound document, used to resolve relative URLs.
@@ -106,6 +109,7 @@ func (vm *VM) requestNavigation(nav *Navigation) {
 		vm.pageURL = target
 		return
 	}
+	nav.ByScript = !vm.userAction
 	vm.pendingNav = nav
 }
 
@@ -160,7 +164,7 @@ func (b *docBinder) setupLocation(document *goja.Object) {
 	_ = loc.Set("assign", assign)
 	_ = loc.Set("replace", assign)
 	_ = loc.Set("reload", func(goja.FunctionCall) goja.Value {
-		b.vm.pendingNav = &Navigation{Method: http.MethodGet, URL: b.vm.URL()}
+		b.vm.pendingNav = &Navigation{Method: http.MethodGet, URL: b.vm.URL(), ByScript: !b.vm.userAction}
 		return goja.Undefined()
 	})
 	_ = loc.Set("toString", func(goja.FunctionCall) goja.Value { return rt.ToValue(b.vm.URL()) })

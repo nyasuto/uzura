@@ -89,6 +89,7 @@ type Page struct {
 	closeObserver      CloseObserver
 	closed             bool
 	enableScripts      bool
+	private            bool       // the document came from a private address
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
 }
 

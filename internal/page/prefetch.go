@@ -37,7 +37,7 @@ func (f *scriptFetch) wait(ctx context.Context) (string, error) {
 // prefetchScripts starts downloading the scripts at urls, so that a script
 // does not have to wait for the ones before it. Downloads stop when ctx is
 // done.
-func (p *Page) prefetchScripts(ctx context.Context, urls []string, pageURL string) *scriptFetches {
+func (p *Page) prefetchScripts(ctx context.Context, urls []string, d *document) *scriptFetches {
 	s := &scriptFetches{byURL: make(map[string]*scriptFetch, len(urls))}
 	queue := make(chan *scriptFetch, len(urls))
 	for _, u := range urls {
@@ -53,7 +53,7 @@ func (p *Page) prefetchScripts(ctx context.Context, urls []string, pageURL strin
 		s.workers.Go(func() {
 			for f := range queue {
 				if f.err = ctx.Err(); f.err == nil {
-					f.src, f.err = p.fetchScript(ctx, f.url, pageURL)
+					f.src, f.err = p.fetchScript(ctx, f.url, d)
 				}
 				close(f.done)
 			}

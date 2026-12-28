@@ -51,8 +51,5 @@ func (p *Page) act(ctx context.Context, action func(*js.VM) error) (navigated bo
 	if nav == nil {
 		return false, nil
 	}
-	if err := p.navigate(ctx, nav, p.URL()); err != nil {
-		return false, err
-	}
-	return true, nil
+	return p.navigate(ctx, nav, p.URL())
 }
