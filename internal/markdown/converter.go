@@ -48,11 +48,12 @@ func (c *converter) handleText(n dom.Node) {
 		c.buf.WriteString(text)
 		return
 	}
-	// Collapse whitespace in normal flow
+	// Collapse whitespace in normal flow, also with that of the text before.
 	text = collapseWhitespace(text)
-	if text != "" {
-		c.buf.WriteString(text)
+	if s := c.buf.String(); s == "" || strings.HasSuffix(s, " ") || strings.HasSuffix(s, "\n") {
+		text = strings.TrimPrefix(text, " ")
 	}
+	c.buf.WriteString(text)
 }
 
 func (c *converter) handleElement(el *dom.Element) {
@@ -94,6 +95,10 @@ func (c *converter) handleElement(el *dom.Element) {
 		c.handleBlockquote(el)
 	case "table":
 		c.handleTable(el)
+	case "select":
+		c.buf.WriteString(dom.SelectSummary(el))
+	case "datalist":
+		return
 	case "svg":
 		// Skip SVG elements entirely — they bloat markdown output
 		return
@@ -320,7 +325,7 @@ func collectCells(tr *dom.Element) []string {
 		if el, ok := child.(*dom.Element); ok {
 			tag := el.LocalName()
 			if tag == "td" || tag == "th" {
-				cells = append(cells, strings.TrimSpace(el.TextContent()))
+				cells = append(cells, dom.CleanTextLine(el))
 			}
 		}
 	}

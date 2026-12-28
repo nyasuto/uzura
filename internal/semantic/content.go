@@ -2,7 +2,7 @@ package semantic
 
 import (
 	"fmt"
-	"strings"
+	"unicode/utf8"
 
 	"github.com/nyasuto/uzura/internal/dom"
 )
@@ -37,16 +37,14 @@ func isHeading(tag string) bool {
 
 func (b *Builder) processHeading(elem *dom.Element) *SemanticNode {
 	sn := b.makeNode("heading", elem)
-	text := strings.TrimSpace(elem.TextContent())
-	if len(text) > 100 {
-		text = text[:100] + "…"
-	}
-	sn.Name = text
+	sn.Name = truncateText(dom.CleanTextLine(elem), maxNameLength)
 	return sn
 }
 
 func (b *Builder) processList(elem *dom.Element) *SemanticNode {
 	sn := b.makeNode("list", elem)
+	// The items have the text of the list.
+	sn.Name = elem.GetAttribute("aria-label")
 	// Add list items as children
 	for child := elem.FirstChild(); child != nil; child = child.NextSibling() {
 		li, ok := child.(*dom.Element)
@@ -55,7 +53,7 @@ func (b *Builder) processList(elem *dom.Element) *SemanticNode {
 		}
 		liNode := &SemanticNode{
 			Role: "listitem",
-			Name: truncateText(li.TextContent(), 100),
+			Name: truncateText(dom.CleanTextLine(li), maxNameLength),
 		}
 		sn.Children = append(sn.Children, liNode)
 	}
@@ -113,11 +111,16 @@ func walkElements(parent dom.Node, fn func(*dom.Element)) {
 	}
 }
 
-// truncateText trims whitespace and truncates text to maxLen characters.
+// maxNameLength is the length in bytes up to which names are kept whole.
+const maxNameLength = 100
+
+// truncateText cuts text to at most maxLen bytes, but not within a character.
 func truncateText(s string, maxLen int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > maxLen {
-		return s[:maxLen] + "…"
+	if len(s) <= maxLen {
+		return s
 	}
-	return s
+	for maxLen > 0 && !utf8.RuneStart(s[maxLen]) {
+		maxLen--
+	}
+	return s[:maxLen] + "…"
 }

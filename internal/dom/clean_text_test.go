@@ -30,7 +30,7 @@ func TestCleanTextContent(t *testing.T) {
 				div.AppendChild(doc.CreateTextNode(" after"))
 				return div
 			},
-			want: "before  after",
+			want: "before after",
 		},
 		{
 			name: "skips style content",
@@ -44,7 +44,7 @@ func TestCleanTextContent(t *testing.T) {
 				div.AppendChild(doc.CreateTextNode(" text"))
 				return div
 			},
-			want: "visible  text",
+			want: "visible text",
 		},
 		{
 			name: "skips noscript content",
@@ -58,7 +58,7 @@ func TestCleanTextContent(t *testing.T) {
 				div.AppendChild(doc.CreateTextNode(" content"))
 				return div
 			},
-			want: "main  content",
+			want: "main content",
 		},
 		{
 			name: "nested script inside div",
@@ -74,7 +74,7 @@ func TestCleanTextContent(t *testing.T) {
 				div.AppendChild(inner)
 				return div
 			},
-			want: "para  text",
+			want: "para text",
 		},
 		{
 			name: "multiple scripts and styles",

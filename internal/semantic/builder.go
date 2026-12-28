@@ -124,7 +124,7 @@ func (b *Builder) processInteractive(elem *dom.Element) *SemanticNode {
 	case "select":
 		sn := b.makeNode("combobox", elem)
 		sn.Name = b.inputName(elem)
-		sn.Value = selectedOptionText(elem)
+		sn.Value = dom.SelectedText(elem)
 		return sn
 
 	case "textarea":
@@ -203,7 +203,7 @@ func (b *Builder) inputName(elem *dom.Element) string {
 			labels := doc.GetElementsByTagName("label")
 			for _, labelEl := range labels {
 				if labelEl.GetAttribute("for") == id {
-					return labelEl.TextContent()
+					return labelText(labelEl)
 				}
 			}
 		}
@@ -230,30 +230,11 @@ func findWrappingLabel(elem *dom.Element) string {
 	for parent := elem.ParentNode(); parent != nil; parent = parent.ParentNode() {
 		if pElem, ok := parent.(*dom.Element); ok {
 			if pElem.LocalName() == "label" {
-				return pElem.TextContent()
+				return labelText(pElem)
 			}
 		}
 	}
 	return ""
-}
-
-// selectedOptionText returns the text of the selected <option> in a <select>.
-func selectedOptionText(selectElem *dom.Element) string {
-	var firstOption string
-	for child := selectElem.FirstChild(); child != nil; child = child.NextSibling() {
-		opt, ok := child.(*dom.Element)
-		if !ok || opt.LocalName() != "option" {
-			continue
-		}
-		text := opt.TextContent()
-		if firstOption == "" {
-			firstOption = text
-		}
-		if opt.HasAttribute("selected") {
-			return text
-		}
-	}
-	return firstOption
 }
 
 // elementName extracts a human-readable name for an element.
@@ -262,10 +243,10 @@ func elementName(elem *dom.Element) string {
 	if label := elem.GetAttribute("aria-label"); label != "" {
 		return label
 	}
-	// Fall back to trimmed text content, capped at 100 chars
-	text := elem.TextContent()
-	if len(text) > 100 {
-		text = text[:100] + "…"
-	}
-	return text
+	return truncateText(dom.CleanTextLine(elem), maxNameLength)
+}
+
+// labelText returns the text of a <label> without that of the controls in it.
+func labelText(label *dom.Element) string {
+	return dom.CleanTextLine(label, "select", "textarea")
 }

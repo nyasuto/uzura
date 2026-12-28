@@ -150,7 +150,7 @@ func visibleText(doc *dom.Document, skip ...string) string {
 	if body == nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(dom.CleanTextContent(body, skip...)), " ")
+	return dom.CleanTextLine(body, skip...)
 }
 
 func hasModuleScript(doc *dom.Document) bool {
