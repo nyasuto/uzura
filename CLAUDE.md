@@ -13,10 +13,12 @@ golangci-lint run          # lint（go vet を含む）。CI が見るのは新�
 make e2e                   # Puppeteer / Playwright から CDP 接続（要 Node.js）
 make wpt                   # Web Platform Tests（初回は自動でダウンロード）
 go test ./internal/bench/ -bench=. -benchmem                      # ベンチマーク
+go test ./internal/mcp -run TestOutputSize -update-output-sizes   # MCP の出力サイズの記録を更新
 go test -tags compat -run TestCompat ./internal/mcp/ -v -count=1  # 実サイト接続
 ```
 
 変更したパッケージのテストを先に回し、PR の前に全体を通す。CDP を触ったら `make e2e` も実行する。
+MCP の出力が変わると `TestOutputSize` が落ちる。意図した変更なら記録を更新し、増減が PR の差分に出るようにする。
 実サイトのテストは PR の CI に入れず、週次で動かしている。接続エラーでも成功扱いになるので、ログの `WARNING` を必ず見る。
 
 ## 構成
