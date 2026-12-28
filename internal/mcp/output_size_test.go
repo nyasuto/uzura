@@ -1,8 +1,11 @@
 package mcp_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,22 +27,22 @@ var outputSizeCalls = []struct {
 }{
 	{"article.html", "browse", map[string]any{"format": "text", "reload": true}},
 	{"article.html", "browse", map[string]any{"format": "markdown", "reload": true}},
-	{"article.html", "semantic_tree", nil},
+	{"article.html", "semantic_tree", map[string]any{}},
 	{"article.html", "query", map[string]any{"selector": "a", "attribute": "href"}},
 
 	{"search.html", "browse", map[string]any{"format": "text", "reload": true}},
 	{"search.html", "browse", map[string]any{"format": "markdown", "reload": true}},
-	{"search.html", "semantic_tree", nil},
+	{"search.html", "semantic_tree", map[string]any{}},
 	{"search.html", "query", map[string]any{"selector": ".result__title a", "attribute": "href"}},
 
 	{"form.html", "browse", map[string]any{"format": "text", "reload": true}},
 	{"form.html", "browse", map[string]any{"format": "markdown", "reload": true}},
-	{"form.html", "semantic_tree", nil},
+	{"form.html", "semantic_tree", map[string]any{}},
 	{"form.html", "query", map[string]any{"selector": "input, select", "attribute": "name"}},
 
 	{"links.html", "browse", map[string]any{"format": "text", "reload": true}},
 	{"links.html", "browse", map[string]any{"format": "markdown", "reload": true}},
-	{"links.html", "semantic_tree", nil},
+	{"links.html", "semantic_tree", map[string]any{}},
 	{"links.html", "query", map[string]any{"selector": "section span a", "attribute": "href"}},
 	{"links.html", "query", map[string]any{"selector": "relative-time", "attribute": "datetime"}},
 	{"links.html", "query", map[string]any{"selector": "section h2 a"}}, // matches nothing
@@ -69,25 +72,21 @@ func TestOutputSize(t *testing.T) {
 	var got strings.Builder
 	fmt.Fprintf(&got, "tools/list: %d\n", len(list.Result))
 
-	for _, c := range outputSizeCalls {
-		args := map[string]any{"url": ts.URL + "/" + c.page}
-		for k, v := range c.args {
-			args[k] = v
+	outputs := t.ArtifactDir()
+	for i, c := range outputSizeCalls {
+		// A page that does not exist is no error for the tools.
+		if _, err = os.Stat(filepath.Join(outputSizeDir, c.page)); err != nil {
+			t.Fatal(err)
 		}
-		result := p.callTool(t, c.tool, args)
-		if result.IsError {
-			t.Fatalf("%s %s: %s", c.page, c.tool, result.Text())
-		}
+		text := callForText(t, p, c.tool, ts.URL+"/"+c.page, c.args)
 		// The port of the server varies in length.
-		text := strings.ReplaceAll(result.Text(), ts.URL, "http://site.example")
-		name := c.tool
-		if format, ok := c.args["format"]; ok {
-			name += fmt.Sprintf(" format=%s", format)
+		text = strings.ReplaceAll(text, ts.URL, "http://site.example")
+		args, _ := json.Marshal(c.args)
+		fmt.Fprintf(&got, "%s %s %s: %d\n", c.page, c.tool, args, len(text))
+		output := filepath.Join(outputs, fmt.Sprintf("%02d-%s-%s.txt", i, c.page, c.tool))
+		if err = os.WriteFile(output, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if selector, ok := c.args["selector"]; ok {
-			name += fmt.Sprintf(" selector=%q", selector)
-		}
-		fmt.Fprintf(&got, "%s %s: %d\n", c.page, name, len(text))
 	}
 
 	golden := filepath.Join(outputSizeDir, "sizes.txt")
@@ -101,9 +100,48 @@ func TestOutputSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := diffLines(string(want), got.String()); diff != "" {
-		t.Errorf("output sizes in bytes differ from %s:\n%sIf that is intended, record them with\n\tgo test ./internal/mcp -run TestOutputSize -update-output-sizes", golden, diff)
+	if string(want) != got.String() {
+		t.Errorf(`output sizes in bytes differ from %s (if no line is listed, in their order or in repeated lines):
+%s
+To see the outputs, run this before and after the change, with two directories:
+	go test ./internal/mcp -run TestOutputSize -count=1 -artifacts -outputdir DIR
+If the change is intended, record the sizes:
+	go test ./internal/mcp -run TestOutputSize -update-output-sizes`, golden, diffLines(string(want), got.String()))
 	}
+}
+
+// callForText calls a tool and returns the text of the result. It fails if the
+// result has anything else, which would not be measured.
+func callForText(t *testing.T, p *mcpProcess, tool, url string, args map[string]any) string {
+	t.Helper()
+	all := map[string]any{"url": url}
+	maps.Copy(all, args)
+	params, err := json.Marshal(map[string]any{"name": tool, "arguments": all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := p.sendRequest("tools/call", params)
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	if resp.Error != nil {
+		t.Fatalf("%s: %v", tool, resp.Error)
+	}
+	var result toolCallResult
+	dec := json.NewDecoder(bytes.NewReader(resp.Result))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&result); err != nil {
+		t.Fatalf("%s returned something that is not measured: %v", tool, err)
+	}
+	for _, c := range result.Content {
+		if c.Type != "text" {
+			t.Fatalf("%s returned something that is not measured: content of type %q", tool, c.Type)
+		}
+	}
+	if result.IsError {
+		t.Fatalf("%s: %s", tool, result.Text())
+	}
+	return result.Text()
 }
 
 // diffLines lists the lines that only one of want and got has.

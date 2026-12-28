@@ -1,19 +1,19 @@
 tools/list: 6064
-article.html browse format=text: 3195
-article.html browse format=markdown: 2456
-article.html semantic_tree: 2111
-article.html query selector="a": 2712
-search.html browse format=text: 6487
-search.html browse format=markdown: 6536
-search.html semantic_tree: 5114
-search.html query selector=".result__title a": 3109
-form.html browse format=text: 4752
-form.html browse format=markdown: 686
-form.html semantic_tree: 1413
-form.html query selector="input, select": 18656
-links.html browse format=text: 8016
-links.html browse format=markdown: 3135
-links.html semantic_tree: 10819
-links.html query selector="section span a": 6459
-links.html query selector="relative-time": 5539
-links.html query selector="section h2 a": 48
+article.html browse {"format":"text","reload":true}: 3195
+article.html browse {"format":"markdown","reload":true}: 2456
+article.html semantic_tree {}: 2111
+article.html query {"attribute":"href","selector":"a"}: 2712
+search.html browse {"format":"text","reload":true}: 6487
+search.html browse {"format":"markdown","reload":true}: 6536
+search.html semantic_tree {}: 5114
+search.html query {"attribute":"href","selector":".result__title a"}: 3109
+form.html browse {"format":"text","reload":true}: 4752
+form.html browse {"format":"markdown","reload":true}: 686
+form.html semantic_tree {}: 1413
+form.html query {"attribute":"name","selector":"input, select"}: 18656
+links.html browse {"format":"text","reload":true}: 8016
+links.html browse {"format":"markdown","reload":true}: 3135
+links.html semantic_tree {}: 10819
+links.html query {"attribute":"href","selector":"section span a"}: 6459
+links.html query {"attribute":"datetime","selector":"relative-time"}: 5539
+links.html query {"selector":"section h2 a"}: 48
