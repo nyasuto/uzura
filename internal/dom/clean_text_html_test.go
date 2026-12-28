@@ -22,6 +22,7 @@ func TestCleanTextContent_HTML(t *testing.T) {
 		{"list", "<ul><li>one</li><li>two</li></ul>", "one\ntwo"},
 		{"table", "<table><tr><th>a</th><th>b</th></tr>\n<tr><td> 1 </td>\n<td>2</td></tr></table>", "a\tb\n1\t2"},
 		{"empty cells keep their column", "<table><tr><td>a</td><td></td><td>c</td></tr><tr><td></td><td>b</td><td></td></tr></table>", "a\t\tc\n\tb"},
+		{"form in a row", "<table><tr><form action=/c><input type=hidden><td>a</td><td>b</td></form></tr></table>", "a\tb"},
 		{"blocks in cells", "<table><tr><td><p>a</p></td><td><div>b</div></td></tr></table>", "a\tb"},
 		{"hidden cell", "<table><tr><td>a</td><td hidden>b</td><td>c</td></tr></table>", "a\tc"},
 		{"layout table", "<table><tr><td>menu</td><td><h1>a</h1><p>b</p></td><td>side</td></tr></table>", "menu\na\nb\nside"},
@@ -45,6 +46,8 @@ func TestCleanTextContent_HTML(t *testing.T) {
 		{"empty select", "a<select></select>b", "a b"},
 		{"select with styled options", "<select><button><selectedcontent></selectedcontent></button><option><span>&#127471;</span> Japan</select>", "[select: \U0001F1EF Japan (1 options)]"},
 		{"select without an end tag", "<form><select><option>x<option>y</form><p>text</p><a href=/a>link</a>", "x\ny\ntext\nlink"},
+		{"text after the options without an end tag", "<select><option>x</option></form>text <button>go</button>", "x\ntext go"},
+		{"text in a select without options", "a<select></form>text <b>b</b>", "a text b"},
 		{"select with many choices", "<select multiple>" + strings.Repeat("<option selected>12345678", 50) + "</select>",
 			"[select: " + strings.Repeat("12345678, ", 10) + "… (50 options)]"},
 	}

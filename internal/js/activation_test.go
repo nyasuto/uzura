@@ -71,6 +71,8 @@ line1
 line2</textarea>
 			<button id="x">go</button></form>`,
 			"http://shop.test/a", "z=first&c2=on&c3=v&s=two+words&d=first-enabled&m=a&m=b&t=line1%0D%0Aline2"},
+		{"option without a value submits its whole text", `<form method="post" action="/a"><select name="s"><option label="short">` + strings.Repeat("long ", 30) + `<i aria-hidden="true">end</i></select><button id="x">go</button></form>`,
+			"http://shop.test/a", "s=" + strings.Repeat("long+", 30) + "end"},
 		{"submit canceled", `<form id="f" action="/a"><button id="x">go</button></form><script>document.getElementById("f").addEventListener("submit", function(e){ e.preventDefault(); })</script>`, "", ""},
 		{"onsubmit canceled", `<form action="/a" onsubmit="return false"><button id="x">go</button></form>`, "", ""},
 		{"plain button", `<form action="/a"><button id="x" type="button">go</button></form>`, "", ""},

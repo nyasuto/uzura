@@ -168,6 +168,10 @@ func (w *textWriter) writeRow(row *Element) {
 		if !ok || w.leavesOut(el) {
 			continue
 		}
+		if name := el.LocalName(); name != "td" && name != "th" {
+			w.writeElement(el, false) // such as a <form>, which is no column
+			continue
+		}
 		cell := &textWriter{skip: w.skip, hidden: w.hidden}
 		cell.writeElement(el, false)
 		text := strings.TrimRight(cell.sb.String(), "\n")

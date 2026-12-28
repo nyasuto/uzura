@@ -90,24 +90,52 @@ func SelectSummary(sel *Element) (summary string, ok bool) {
 	return fmt.Sprintf("[select: %s]", count), true
 }
 
-// inSelectTags are the elements that a <select> is expected to hold.
-var inSelectTags = map[string]bool{
-	"option": true, "optgroup": true, "legend": true, "hr": true,
-	"button": true, "selectedcontent": true, "script": true, "template": true,
-	"span": true, "b": true, "i": true, "em": true, "strong": true, "small": true,
-	"img": true, "svg": true,
+// holdsMoreThanOptions reports whether a <select> has content that does not
+// belong there. If its end tag is missing, the parser puts what follows, often
+// the rest of the page, into the <select> or its last option. Plain text after
+// the last option cannot be told from the text of the option.
+func holdsMoreThanOptions(sel *Element) bool {
+	options := false
+	for c := sel.FirstChild(); c != nil; c = c.NextSibling() {
+		switch v := c.(type) {
+		case *Text:
+			if strings.TrimSpace(v.Data) != "" {
+				return true
+			}
+		case *Element:
+			switch v.LocalName() {
+			case "option", "optgroup":
+				options = true
+			case "button": // shows the choice of a styled <select>
+				if options {
+					return true
+				}
+			case "hr", "script", "template":
+			default:
+				return true
+			}
+			if holdsMoreThanLabel(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// holdsMoreThanOptions reports whether a <select> has elements that do not
-// belong there. If its end tag is missing, the parser puts what follows, often
-// the rest of the page, into the <select> or its last option.
-func holdsMoreThanOptions(n Node) bool {
+// labelTags are the elements that an option is expected to hold.
+var labelTags = map[string]bool{
+	"option": true, "legend": true, "selectedcontent": true, "span": true,
+	"b": true, "i": true, "em": true, "strong": true, "small": true,
+	"img": true, "svg": true, "script": true, "template": true, "hr": true,
+}
+
+func holdsMoreThanLabel(n Node) bool {
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		el, ok := c.(*Element)
 		if !ok || el.LocalName() == "svg" {
 			continue
 		}
-		if !inSelectTags[el.LocalName()] || holdsMoreThanOptions(el) {
+		if !labelTags[el.LocalName()] || holdsMoreThanLabel(el) {
 			return true
 		}
 	}

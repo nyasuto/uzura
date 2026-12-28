@@ -16,6 +16,8 @@ func controlValue(el *dom.Element) string {
 		}
 	case "option":
 		if !el.HasAttribute("value") {
+			// This is what the form submits. dom.CleanTextLine is for display:
+			// it leaves out hidden text and may cut the rest.
 			return strings.Join(strings.Fields(el.TextContent()), " ")
 		}
 	case "select":
