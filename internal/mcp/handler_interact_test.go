@@ -132,3 +132,18 @@ func TestInteract_MissingParams(t *testing.T) {
 		})
 	}
 }
+
+func TestInteract_FillNotAField(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<input type="checkbox" value="yes">`)
+	}))
+	defer ts.Close()
+
+	s := NewServer()
+	RegisterInteractTool(s)
+	_, result := callTool(s, "interact", fmt.Sprintf(`{"url":%q,"selector":"input","action":"fill","value":"no"}`, ts.URL))
+	if !result.IsError || !strings.Contains(result.Content[0].Text, "click") {
+		t.Errorf("result = %+v, want an error that suggests click", result)
+	}
+}

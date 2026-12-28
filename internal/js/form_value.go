@@ -63,6 +63,24 @@ func inputType(el *dom.Element) string {
 	return "text"
 }
 
+// isFillable reports whether el has a value that is entered or chosen. That of a
+// checkbox or a button is up to the page: it is what the form sends if it is
+// used. Hidden and readonly fields count, because the script that would set them
+// often does not run here.
+func isFillable(el *dom.Element) bool {
+	switch el.LocalName() {
+	case "select", "textarea":
+		return true
+	case "input":
+		switch inputType(el) {
+		case "checkbox", "radio", "file", "submit", "image", "reset", "button":
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 func setBoolAttribute(el *dom.Element, name string, on bool) {
 	if on {
 		el.SetAttribute(name, "")

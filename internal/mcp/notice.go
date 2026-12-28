@@ -129,7 +129,7 @@ var surroundings = []string{"header", "nav", "footer"}
 // a page has something to offer even if it has no text, or if it also has a
 // "Loading..." that a stylesheet, which is not read here, hides.
 func hasControls(doc *dom.Document) bool {
-	elements, err := doc.DocumentElement().QuerySelectorAll(
+	elements, err := doc.QuerySelectorAll(
 		`a[href]:not([href^="#"]), button, select, textarea, input:not([type="hidden"])`)
 	return err != nil || slices.ContainsFunc(elements, func(el *dom.Element) bool {
 		for n := el.ParentNode(); n != nil; n = n.ParentNode() {

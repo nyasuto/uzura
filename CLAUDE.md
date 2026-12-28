@@ -24,7 +24,8 @@ MCP の出力が変わると `TestOutputSize` が落ちる。意図した変更�
 ## 構成
 
 ```
-cmd/uzura ─┬─ mcp ──┐
+uzura（公開 API）───┐
+cmd/uzura ─┬─ mcp ──┤
            ├─ cdp ──┼─ page ─┬─ js ─────── dom
            └─ fetch ┘        ├─ css ────── dom
                              ├─ html ───── dom
@@ -32,12 +33,15 @@ cmd/uzura ─┬─ mcp ──┐
 ```
 
 - `internal/page` が読み込み、script 実行、クリック、フォーム送信をまとめる。MCP と CDP で共通の動作はここに置く。
+- ルートの `*.go` が公開 API。`internal/page` を包むだけにし、動作は `internal` に置く。MCP の `PageSession` は `page_id` と自動で閉じる処理のためのもので、公開 API とは別に持つ。
 - `internal/dom` はほかの internal パッケージに依存させない。
 - `cmd/uzura` は引数の解釈と出力だけにする。
 - `internal/markdown` と `internal/semantic` が AI 向けの出力、`internal/wpt` が WPT ランナー。
 
 ## 守ること
 
+- 公開 API の引数、戻り値、公開フィールドに `internal` の型を出さない。使い方が変わる変更は、PR のタイトルに `!` を付け、README の「互換性」に直し方を書く。
+- 公開 API のページは `Close` されない。裏で動く処理を足すときは、`Close` されなくても終わるようにする（`TestPagesAreFreed`）。
 - cgo を使わない。単一バイナリと `go install` を保つため、C に依存するライブラリは入れない。
 - CSS の描画、画像のデコード、レイアウト、GPU 処理は実装しない。
 - ページの script と `onclick` などの属性は、呼び出し側が指定したときだけ実行する（`page.Options.EnableScripts`、MCP の `js`、CLI の `--js`）。リンク、フォーム、Cookie は指定なしで動かす。

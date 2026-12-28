@@ -142,30 +142,6 @@ func TestInteractNodeSelectorOfOtherPage(t *testing.T) {
 	}
 }
 
-func TestParseNodeSelector(t *testing.T) {
-	tests := []struct {
-		input string
-		id    int
-		ok    bool
-	}{
-		{"node:1", 1, true},
-		{"node:42", 42, true},
-		{"node:0", 0, false},
-		{"node:-1", 0, false},
-		{"node:abc", 0, false},
-		{"#btn", 0, false},
-		{".class", 0, false},
-		{"", 0, false},
-	}
-
-	for _, tt := range tests {
-		id, ok := parseNodeSelector(tt.input)
-		if ok != tt.ok || id != tt.id {
-			t.Errorf("parseNodeSelector(%q) = (%d, %v), want (%d, %v)", tt.input, id, ok, tt.id, tt.ok)
-		}
-	}
-}
-
 func TestLoginWorkflow_SemanticTreeToInteract(t *testing.T) {
 	// E2E workflow simulating an AI agent's "log in to this site" task:
 	// 1. semantic_tree → understand page structure

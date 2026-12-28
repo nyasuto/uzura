@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/nyasuto/uzura/internal/semantic"
 )
@@ -45,9 +44,6 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid arguments: " + err.Error()}
 	}
-	if params.MaxDepth <= 0 {
-		params.MaxDepth = semantic.DefaultMaxDepth
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
 	defer cancel()
@@ -62,19 +58,10 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 		return errorResult("error: no document loaded"), nil
 	}
 
-	builder := semantic.NewBuilder()
-	nodes := builder.Build(doc)
-	nodes = semantic.CompressTree(builder, nodes, params.MaxDepth)
+	tree := semantic.NewSnapshot(doc, params.MaxDepth)
+	session.SetTree(p, tree) // for the interact and query tools
 
-	// Store NodeMap in session for the interact and query tools
-	session.SetNodeMap(p, builder.NodeMap)
-
-	var sb strings.Builder
-	for _, n := range nodes {
-		sb.WriteString(n.Format(0))
-	}
-
-	output := sb.String()
+	output := tree.String()
 	if output == "" {
 		output = "(no semantic structure found)"
 	}

@@ -18,10 +18,8 @@ import (
 
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/publicsuffix"
 )
-
-// CookieJar is the interface for cookie storage, matching http.CookieJar.
-type CookieJar = http.CookieJar
 
 const (
 	// DefaultUserAgent is the default User-Agent header sent with requests.
@@ -50,9 +48,6 @@ type FetcherOptions struct {
 	// UserAgent starts with. They fail with ErrRobotsDisallowed. Requests to a
 	// host whose robots.txt cannot be read fail, too, unless it answers 4xx.
 	ObeyRobots bool
-	// CookieJar provides an external cookie jar. When set, EnableCookies is
-	// ignored and this jar is used directly.
-	CookieJar CookieJar
 	// IsPrivate replaces the rule for which addresses count as private, see
 	// Fetcher.isPrivate. It is meant for tests.
 	IsPrivate func(netip.AddrPort) bool
@@ -142,10 +137,9 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		},
 	}
 
-	if opts != nil && opts.CookieJar != nil {
-		client.Jar = opts.CookieJar
-	} else if opts != nil && opts.EnableCookies {
-		jar, _ := cookiejar.New(nil)
+	if opts != nil && opts.EnableCookies {
+		// The list keeps a site from setting cookies for all of co.jp.
+		jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 		client.Jar = jar
 	}
 
@@ -203,7 +197,7 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 			delay := retryBaseDelay * (1 << (attempt - 1)) // 500ms, 1s
 			select {
 			case <-ctx.Done():
-				return nil, fmt.Errorf("fetching %s: %w", url, ctx.Err())
+				return nil, fmt.Errorf("fetching %s: %w", Redact(url), ctx.Err())
 			case <-time.After(delay):
 			}
 		}
@@ -215,7 +209,7 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 				if attempt < MaxRetries {
 					io.CopyN(io.Discard, resp.Body, maxDrainSize) //nolint:errcheck // drain body before retry
 					resp.Body.Close()
-					lastErr = fmt.Errorf("fetching %s: HTTP %d", url, resp.StatusCode)
+					lastErr = fmt.Errorf("fetching %s: HTTP %d", Redact(url), resp.StatusCode)
 					continue
 				}
 			}
@@ -223,11 +217,11 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 		}
 
 		if !isRetryable(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("fetching %s: %w", url, err)
+			return nil, fmt.Errorf("fetching %s: %w", Redact(url), err)
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("fetching %s after %d retries: %w", url, MaxRetries, lastErr)
+	return nil, fmt.Errorf("fetching %s after %d retries: %w", Redact(url), MaxRetries, lastErr)
 }
 
 func (f *Fetcher) doFetch(ctx context.Context, url string, extraHeaders http.Header) (*http.Response, error) {

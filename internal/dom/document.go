@@ -60,6 +60,18 @@ func (d *Document) Contains(other Node) bool {
 	return d.contains(d, other)
 }
 
+// IsConnected reports whether n is a part of this document and was not removed.
+// Unlike Contains it goes up from n, so its cost does not depend on the size of
+// the document.
+func (d *Document) IsConnected(n Node) bool {
+	for ; n != nil; n = n.ParentNode() {
+		if n == Node(d) {
+			return true
+		}
+	}
+	return false
+}
+
 // HasChildNodes reports whether this document has any children.
 func (d *Document) HasChildNodes() bool {
 	return d.hasChildNodes()
@@ -88,7 +100,8 @@ func (d *Document) TextContent() string {
 // SetTextContent for Document is a no-op per spec.
 func (d *Document) SetTextContent(text string) {}
 
-// DocumentElement returns the root <html> element, or nil.
+// DocumentElement returns the root <html> element, or nil: a script can take it
+// out. To read all of a page, pass the Document itself, which is never nil.
 func (d *Document) DocumentElement() *Element {
 	for c := d.firstChild; c != nil; c = c.NextSibling() {
 		if e, ok := c.(*Element); ok && e.LocalName() == "html" {

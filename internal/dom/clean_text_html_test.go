@@ -92,3 +92,26 @@ func TestCleanTextLine(t *testing.T) {
 		})
 	}
 }
+
+// TestCleanTextContent_Document checks that the root element is read even if the
+// page hides it, as some do until a script shows it, and that it may be missing.
+func TestCleanTextContent_Document(t *testing.T) {
+	for _, page := range []string{
+		`<html><title>T</title><p>text</p></html>`,
+		`<html style="display:none"><title>T</title><p>text</p></html>`,
+		`<html hidden><title>T</title><p>text</p></html>`,
+		`<html aria-hidden="true"><title>T</title><p>text</p></html>`,
+	} {
+		doc, err := html.Parse(strings.NewReader(page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := dom.CleanTextContent(doc); got != "T\ntext" {
+			t.Errorf("%s: text = %q", page, got)
+		}
+		doc.DocumentElement().Remove()
+		if got := dom.CleanTextContent(doc); got != "" {
+			t.Errorf("without a root: text = %q", got)
+		}
+	}
+}

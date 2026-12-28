@@ -10,11 +10,7 @@
 - **軸**: pure Go で組み込める、トークン効率の良い抽出エンジン。リンクとフォームで行動できる。
 - **ページの script は既定で実行しない。** 必要なときだけ、MCP の `js` や CLI の `--js` で指定する（2026-12-28 に決定。2026-07-15 の [#32](https://github.com/nyasuto/uzura/issues/32) の判断と同じ）。互換性テストの 30 サイトで、JavaScript の実行によって本文が変わったのは 1 サイトの 1 行だけだった。追加の時間は中央値 0.17 秒で、8 サイトでは 1 秒を超えた。
 
-進める順:
-
-1. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
-
-#32 の Web API の追加は、これより後にする。
+#32 の Web API の追加は、ほかの作業より後にする。
 
 ## Issue の現状
 
@@ -23,12 +19,13 @@
 | Issue | 優先度 | `main` での状況 |
 |---|---|---|
 | [#37](https://github.com/nyasuto/uzura/issues/37) interact のアクション | medium | 一部済み。`submit` と、クリックによる checkbox / radio の切り替えは #91 で対応。`select`、`check` / `uncheck`、`press`、`hover` は未着手 |
-| [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある。`internal/browser` の `Browser` は自分のテスト以外から使われておらず、MCP は別に `internal/mcp` の `PageSession` でページを持つ（理由は `session.go`）。公開 API の土台をどちらにするか先に決め、もう一方は消す |
 | [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない。使えるのは `js` を指定したときだけになる |
 | [#66](https://github.com/nyasuto/uzura/issues/66) UA の上書き | low | 未着手。CDP で受け取るが適用しない |
 
 ## Issue にしていない候補
 
+- **公開 Go API に足す候補。** `Evaluate`、通信の横取り、Cookie の保存と読み込み、読めない理由（MCP の `needs js` や `blocked`）、script による移動の失敗。最初の版では外した。どれも、いまの使い方を変えずに足せる。
+- **`markdown` の本文が空になるページ。** 短いページの `<html>` に、非表示の指定や、広告と判定される class（`has-sidebar` など）があると、`internal/markdown/cleaner.go` が `<html>` ごと消し、先頭の情報だけが返る。`text` では読める。
 - **MCP の新しい仕様への対応。** サーバーは `2024-11-05` 固定。[2026-07-28 版](https://modelcontextprotocol.io/specification/2026-07-28/changelog)は `initialize` と `ping` を廃止し、`server/discover` を必須にした。いまは `server/discover` に method not found を返す。新版はツールをまたぐ状態を、サーバーが発行した ID を引数で渡す形で扱う。`page_id` はこの形に合わせてある。
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。

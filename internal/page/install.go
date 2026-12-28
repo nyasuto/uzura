@@ -87,7 +87,7 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 			p.setStranded(stranded)
 			return moved, nil
 		default:
-			return false, fmt.Errorf("navigate %s: %w", nav.URL, err)
+			return false, fmt.Errorf("navigate %s: %w", network.Redact(nav.URL), err)
 		}
 	}
 }

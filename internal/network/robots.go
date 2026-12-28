@@ -19,16 +19,25 @@ type robotsTransport struct {
 	next   http.RoundTripper
 	client *http.Client // fetches robots.txt itself, over next
 
+	now func() time.Time // replaced by tests
+
 	mu    sync.Mutex // guards the map only, never held while fetching
 	sites map[string]*robotsSite
 }
+
+const (
+	// robotsMaxAge is how long rules count (RFC 9309, section 2.4).
+	robotsMaxAge = 24 * time.Hour
+	// robotsFailureAge is how long a failing server is left alone.
+	robotsFailureAge = time.Minute
+)
 
 // robotsSite is the robots.txt of one origin. lock holds a value while a
 // request fetches or reads the rules; unlike a mutex it can be waited for with a
 // deadline.
 type robotsSite struct {
 	lock    chan struct{}
-	fetched bool
+	expires time.Time // of the answer below; zero if there is none yet
 	rules   robotsRules
 	failed  error // a robotsStatusError, see fetchRules
 }
@@ -43,6 +52,7 @@ func newRobotsTransport(next http.RoundTripper, timeout time.Duration) *robotsTr
 	return &robotsTransport{
 		next:   next,
 		client: &http.Client{Transport: next, Timeout: timeout},
+		now:    time.Now,
 		sites:  make(map[string]*robotsSite),
 	}
 }
@@ -72,9 +82,9 @@ func (t *robotsTransport) check(req *http.Request) error {
 }
 
 // rulesFor returns the rules of origin. The server is asked until it answers,
-// and requests to the same origin wait for that. An answer is kept even if it is
-// a failure, so that the scripts of a page do not ask an overloaded server one
-// after the other. If there is no answer, the next request tries again.
+// and requests to the same origin wait for that. An answer is kept for a
+// while even if it is a failure, so that the scripts of a page do not ask an
+// overloaded server one after the other. If there is no answer, the next request tries again.
 func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string) (robotsRules, error) {
 	t.mu.Lock()
 	site := t.sites[origin]
@@ -90,7 +100,7 @@ func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if !site.fetched {
+	if !t.now().Before(site.expires) {
 		rules, err := t.fetchRules(ctx, origin+"/robots.txt", userAgent)
 		if err != nil {
 			err = fmt.Errorf("reading robots.txt first: %w", err)
@@ -98,7 +108,11 @@ func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string
 		if status := robotsStatusError(0); err != nil && !errors.As(err, &status) {
 			return nil, err
 		}
-		site.rules, site.failed, site.fetched = rules, err, true
+		age := robotsMaxAge
+		if err != nil {
+			age = robotsFailureAge
+		}
+		site.rules, site.failed, site.expires = rules, err, t.now().Add(age)
 	}
 	return site.rules, site.failed
 }
