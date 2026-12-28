@@ -94,11 +94,22 @@ type textWriter struct {
 // writeNode writes n, also if it is an element that would be left out as a
 // part of another one.
 func (w *textWriter) writeNode(n Node) {
+	preformatted := !w.singleLine && isPreformatted(n)
 	if el, ok := n.(*Element); ok {
-		w.writeElement(el, false)
+		w.writeElement(el, preformatted)
 	} else {
-		w.writeChildren(n, false)
+		w.writeChildren(n, preformatted)
 	}
+}
+
+// isPreformatted reports whether n is within a <pre>.
+func isPreformatted(n Node) bool {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if el, ok := p.(*Element); ok && el.LocalName() == "pre" {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *textWriter) writeChildren(n Node, preformatted bool) {

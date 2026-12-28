@@ -89,10 +89,10 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 `query` と `interact` の `selector` には、CSS セレクターのほか、同じページの `semantic_tree` が返す NodeID を `node:12` の形で指定できます（`[link#12]` なら `node:12`）。
 
-`query` は各要素の `text` と、`attribute` で指定した属性の `value` を返します。`outerHTML` は `html: true` のときだけ付けます。1 件も一致しないときは、`hint` で、どこまで一致したか、ページに何があるかを知らせます。
+`query` は各要素の `text` と、`attribute` で指定した属性の `value` を返します。`outerHTML` は `html: true` のときだけ付けます。`text` は `browse` と同じく画面に出る文字で、隠れた文字しかない要素だけは、その文字を返します。1 件も一致しないときは、`hint` で、セレクターの部分ごとの件数か、ページにある要素を知らせます。
 
 ```json
-{"total":0,"returned":0,"offset":0,"results":[],"hint":"`section h2` matches 30; `a` matches 100, the first at `body > header > a`"}
+{"total":0,"returned":0,"offset":0,"results":[],"hint":"matches of each part alone: `section` 30, `h2` 30, `a` 100 (such as `div.Box > div.Box-body > span.f1 > a.Link--primary`)"}
 ```
 
 クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付きます。`page_id` はそのまま使えます。`url` で指定しているときは、続きに移動先の URL を渡します。POST は自動で再送しません。

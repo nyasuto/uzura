@@ -6,103 +6,77 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nyasuto/uzura/internal/css"
 	"github.com/nyasuto/uzura/internal/dom"
 )
 
 const (
-	// maxHintTags limits how many kinds of elements a hint lists.
-	maxHintTags = 8
-	// maxHintPath limits how many ancestors a hint shows of an element.
+	// maxHintParts limits how many parts of a selector a hint explains.
+	maxHintParts = 6
+	// maxHintKinds limits how many kinds of elements a hint lists.
+	maxHintKinds = 8
+	// maxHintPath limits how many elements the path to an example has.
 	maxHintPath = 4
-	// maxHintName leaves out generated class names, which are long and of no use.
+	// maxHintName leaves out generated names, which are long and of no use.
 	maxHintName = 40
 )
 
 // queryHint says what the page has instead, for a selector that matches
 // nothing. It takes a few hundred bytes, less than the guess it saves.
+//
+// It looks up the parts of the selector one by one. Matching several of them
+// together can take forever if one is missing, because the selector engine then
+// tries all combinations of ancestors.
 func queryHint(doc *dom.Document, selector string) string {
-	count := func(sel string) (int, *dom.Element) {
-		found, err := doc.QuerySelectorAll(sel)
-		if err != nil || len(found) == 0 {
-			return 0, nil
-		}
-		return len(found), found[0]
+	parts := css.Compounds(selector)
+	if len(parts) < 2 || len(parts) > maxHintParts {
+		return commonElements(doc)
 	}
-
-	var hints []string
-	parts := splitSelector(selector)
-	failing := 0 // the first part with which the selector matches nothing
-	for i := len(parts) - 1; i > 0; i-- {
-		prefix := selector[:parts[i-1].end]
-		if n, _ := count(prefix); n > 0 {
-			hints = append(hints, fmt.Sprintf("%#q matches %d", prefix, n))
-			failing = i
+	var counts []string
+	missing := false
+	matched := make(map[*dom.Element]bool) // by any part but the last
+	var last []*dom.Element
+	for i, part := range parts {
+		found, err := doc.QuerySelectorAll(part)
+		if err != nil {
+			return commonElements(doc)
+		}
+		counts = append(counts, fmt.Sprintf("%#q %d", part, len(found)))
+		missing = missing || len(found) == 0
+		if i == len(parts)-1 {
+			last = found
 			break
 		}
-	}
-	if len(parts) > 1 {
-		part := selector[parts[failing].start:parts[failing].end]
-		if n, first := count(part); n > 0 {
-			return strings.Join(append(hints, fmt.Sprintf("%#q matches %d, the first at %#q", part, n, elementPath(first))), "; ")
+		for _, el := range found {
+			matched[el] = true
 		}
-		hints = append(hints, fmt.Sprintf("%#q matches 0", part))
 	}
-	if common := commonElements(doc); common != "" {
-		hints = append(hints, "the page has "+common)
+	hint := "matches of each part alone: " + strings.Join(counts, ", ")
+	if len(last) > 0 {
+		hint += fmt.Sprintf(" (such as %#q)", elementPath(closest(last, matched)))
 	}
-	return strings.Join(hints, "; ")
+	if missing {
+		hint += "; " + commonElements(doc)
+	}
+	return hint
 }
 
-// selectorPart is the range of a compound selector, such as `li.item`, within a
-// longer one.
-type selectorPart struct{ start, end int }
-
-// splitSelector finds the compound selectors that combinators join. It returns
-// nil for a list of selectors: none of them is closer to a match than another.
-func splitSelector(selector string) []selectorPart {
-	var parts []selectorPart
-	start := -1 // of the current part
-	depth := 0  // of brackets
-	var quote byte
-	for i := 0; i < len(selector); i++ {
-		c := selector[i]
-		switch {
-		case c == '\\':
-			if start < 0 {
-				start = i
+// closest returns the element with the most ancestors in matched: the one that
+// the caller is most likely to look for. It looks at the first ones only.
+func closest(elements []*dom.Element, matched map[*dom.Element]bool) *dom.Element {
+	best, bestCount := elements[0], -1
+	for _, el := range elements[:min(len(elements), 1000)] {
+		count := 0
+		for n := el.ParentNode(); n != nil; n = n.ParentNode() {
+			if parent, ok := n.(*dom.Element); ok && matched[parent] {
+				count++
 			}
-			i++
-			continue
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-			continue
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '(' || c == '[':
-			depth++
-		case c == ')' || c == ']':
-			depth--
-		case depth > 0:
-			continue
-		case c == ',':
-			return nil
-		case strings.IndexByte(" \t\n\r\f>+~", c) >= 0:
-			if start >= 0 {
-				parts = append(parts, selectorPart{start, i})
-				start = -1
-			}
-			continue
 		}
-		if start < 0 {
-			start = i
+		if count > bestCount {
+			best, bestCount = el, count
 		}
 	}
-	if start >= 0 {
-		parts = append(parts, selectorPart{start, len(selector)})
-	}
-	return parts
+	return best
 }
 
 // elementPath returns a selector for el and its nearest ancestors.
@@ -117,17 +91,28 @@ func elementPath(el *dom.Element) string {
 	return strings.Join(path, " > ")
 }
 
-// plainClass matches class names that need no escaping in a selector.
-var plainClass = regexp.MustCompile(`^[A-Za-z_][\w-]*$`)
+// plainName matches names that need no escaping in a selector. Tag names can
+// have almost any character, and so could pass a message from the page off as
+// one from Uzura.
+var plainName = regexp.MustCompile(`^[A-Za-z_][\w-]*$`)
 
-// elementKind returns the tag of el with its first class.
+func isPlainName(name string) bool {
+	return len(name) <= maxHintName && plainName.MatchString(name)
+}
+
+// elementKind returns the tag of el with its first class that is a plain name,
+// or "*" if the tag is not one.
 func elementKind(el *dom.Element) string {
+	kind := el.LocalName()
+	if !isPlainName(kind) {
+		return "*"
+	}
 	for _, class := range strings.Fields(el.ClassName()) {
-		if len(class) <= maxHintName && plainClass.MatchString(class) {
-			return el.LocalName() + "." + class
+		if isPlainName(class) {
+			return kind + "." + class
 		}
 	}
-	return el.LocalName()
+	return kind
 }
 
 // contentTags are the elements that queries usually look for. The others say
@@ -137,37 +122,36 @@ var contentTags = []string{
 	"time", "input", "select", "button",
 }
 
-// commonElements lists the most frequent kinds of elements, those with content
-// first.
+// commonElements lists the most frequent kinds of elements, those that queries
+// usually look for first.
 func commonElements(doc *dom.Document) string {
 	elements, err := doc.QuerySelectorAll("body *")
-	if err != nil {
-		return ""
+	if err != nil || len(elements) == 0 {
+		return "the page is empty"
 	}
 	counts := make(map[string]int)
-	var content, others []string // kinds in document order
+	var content, classed, plain []string // kinds in document order
 	for _, el := range elements {
 		kind := elementKind(el)
-		if len(kind) > 2*maxHintName {
-			continue
-		}
 		counts[kind]++
-		if counts[kind] > 1 {
-			continue
-		}
-		if slices.Contains(contentTags, el.LocalName()) {
+		switch {
+		case counts[kind] > 1:
+		case slices.Contains(contentTags, el.LocalName()):
 			content = append(content, kind)
-		} else if strings.Contains(kind, ".") {
-			others = append(others, kind)
+		case strings.Contains(kind, "."):
+			classed = append(classed, kind)
+		default:
+			plain = append(plain, kind)
 		}
 	}
-	byCount := func(a, b string) int { return counts[b] - counts[a] }
-	slices.SortStableFunc(content, byCount)
-	slices.SortStableFunc(others, byCount)
-	kinds := slices.Concat(content, others)
-	kinds = kinds[:min(len(kinds), maxHintTags)]
+	var kinds []string
+	for _, group := range [][]string{content, classed, plain} {
+		slices.SortStableFunc(group, func(a, b string) int { return counts[b] - counts[a] })
+		kinds = append(kinds, group...)
+	}
+	kinds = kinds[:min(len(kinds), maxHintKinds)]
 	for i, kind := range kinds {
 		kinds[i] = fmt.Sprintf("%s (%d)", kind, counts[kind])
 	}
-	return strings.Join(kinds, ", ")
+	return "the page has " + strings.Join(kinds, ", ")
 }

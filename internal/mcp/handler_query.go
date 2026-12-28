@@ -31,9 +31,9 @@ type QueryResponse struct {
 
 // QueryResult represents a single matched element.
 type QueryResult struct {
-	Text      string `json:"text"`
-	Value     string `json:"value,omitempty"`
-	OuterHTML string `json:"outerHTML,omitempty"`
+	Text      string  `json:"text"`
+	Value     *string `json:"value,omitempty"` // nil if the element lacks the attribute
+	OuterHTML string  `json:"outerHTML,omitempty"`
 }
 
 // QueryTool returns the tool definition for the query tool.
@@ -117,11 +117,8 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	if offset > total {
 		offset = total
 	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	sliced := elements[offset:end]
+	sliced := elements[offset:]
+	sliced = sliced[:min(limit, len(sliced))]
 
 	results := make([]QueryResult, 0, len(sliced))
 	for _, el := range sliced {
@@ -129,8 +126,9 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 		if params.HTML {
 			qr.OuterHTML = dom.OuterHTML(el)
 		}
-		if params.Attribute != "" {
-			qr.Value = el.GetAttribute(params.Attribute)
+		if params.Attribute != "" && el.HasAttribute(params.Attribute) {
+			value := el.GetAttribute(params.Attribute)
+			qr.Value = &value
 		}
 		results = append(results, qr)
 	}
@@ -157,12 +155,16 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 	return contentResult(openNotice(params.PageRef, p), strings.TrimSuffix(data.String(), "\n")), nil
 }
 
-// queryText returns the text of el as browse does. Code stays as it is, because
-// line breaks matter in it.
+// queryText returns the text of el as browse does. Scripts stay as they are,
+// because line breaks matter in them. If all of the text is hidden, as in an
+// icon link, it is returned rather than none.
 func queryText(el *dom.Element) string {
 	switch el.LocalName() {
 	case "script", "style":
 		return el.TextContent()
 	}
-	return dom.CleanTextContent(el)
+	if text := dom.CleanTextContent(el); text != "" {
+		return text
+	}
+	return dom.CleanTextLine(el, dom.LineOptions{Hidden: true})
 }

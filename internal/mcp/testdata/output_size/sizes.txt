@@ -16,4 +16,4 @@ links.html browse {"format":"markdown","reload":true}: 2807
 links.html semantic_tree {}: 8917
 links.html query {"attribute":"href","selector":"section span a"}: 1949
 links.html query {"attribute":"datetime","selector":"relative-time"}: 1669
-links.html query {"selector":"section h2 a"}: 132
+links.html query {"selector":"section h2 a"}: 169

@@ -33,6 +33,7 @@
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。
 - **`semantic_tree` のリストの中のリンク。** `<ul>` と `<ol>` は項目の文字だけを出すので、メニューや一覧のリンクに NodeID が付かず、`node:N` で操作できない。
+- **日時などの要素に NodeID がない。** `semantic_tree` は `<time>` や独自の要素を出さないので、`datetime` などの属性は `query` に CSS セレクターを渡して取る。見出しや領域は番号を持つが、出力が増えるので表示していない。主要な属性を `semantic_tree` に含める案（#41）も、同じ理由で見送った。
 - **`browse` の未知の `format`。** `semantic` などを渡すと、エラーにならず text を返す。
 - **CDP のキーボード入力と Playwright のクリック。** Puppeteer の `page.click()` は動くが、`page.type()` に必要な `Input.dispatchKeyEvent` と、Playwright の `page.click()` は未対応。Playwright は 32 KB を超える script を送るため、WebSocket の読み取り上限で切断される。非同期ジェネレーターは goja が解釈できないので、CDP から来た script では同期の形に置き換えている（`internal/cdp/syntax.go`）。
 - **開いたページを `js: true` に切り替える。** `js` なしの `page_id` に `needs js` と出ても、URL から開き直すしかなく、ログインなどの Cookie は引き継げない。Cookie は `Fetcher` が持ち、script の有無は `page.New` で決まるので、`heldPage` に `Fetcher` を持たせ、同じ `Fetcher` で `Page` を作り直して差し替える形になりそう（試していない）。
