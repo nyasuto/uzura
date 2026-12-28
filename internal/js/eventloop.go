@@ -95,6 +95,40 @@ func (el *eventLoop) clearTimer(id int) {
 	}
 }
 
+// next returns the earliest live timer if it is due by deadline, or nil.
+func (el *eventLoop) next(deadline time.Time) *timerEntry {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	for el.timers.Len() > 0 && el.timers[0].cleared {
+		heap.Pop(&el.timers)
+	}
+	if el.timers.Len() == 0 || el.timers[0].fireAt.After(deadline) {
+		return nil
+	}
+	return el.timers[0]
+}
+
+// take removes entry from the queue before its callback runs.
+func (el *eventLoop) take(entry *timerEntry) {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	if entry.index >= 0 {
+		heap.Remove(&el.timers, entry.index)
+	}
+}
+
+// rearm queues an interval again after its callback ran.
+func (el *eventLoop) rearm(entry *timerEntry) {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+	if entry.interval > 0 && !entry.cleared {
+		entry.fireAt = time.Now().Add(entry.interval)
+		heap.Push(&el.timers, entry)
+	} else {
+		delete(el.byID, entry.id)
+	}
+}
+
 // run processes all pending timers until none remain.
 func (el *eventLoop) run(runtime *goja.Runtime) {
 	for {
@@ -164,7 +198,7 @@ func (vm *VM) setupTimers() {
 		if !ok {
 			panic(vm.runtime.NewTypeError("setInterval: callback is not a function"))
 		}
-		interval := time.Duration(call.Argument(1).ToInteger()) * time.Millisecond
+		interval := time.Duration(max(call.Argument(1).ToInteger(), 1)) * time.Millisecond
 		id := el.setInterval(cb, interval)
 		return vm.runtime.ToValue(id)
 	})

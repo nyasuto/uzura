@@ -1,25 +1,33 @@
 package page
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/nyasuto/uzura/internal/css"
-	"github.com/nyasuto/uzura/internal/html"
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
-// Navigate loads the document at the given URL.
-// It performs: robots check → fetch → decode → parse → DOM construction.
+// Navigate loads the document at the given URL and runs its scripts.
+// It performs: fetch → decode → parse → DOM construction → scripts, and then
+// follows any navigation the scripts asked for.
 func (p *Page) Navigate(ctx context.Context, url string) error {
+	return p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
+}
+
+// load fetches one document and makes it the current one. initiator is the URL
+// of the page that caused the request, or "" when the caller asked for it.
+// It returns the navigation requested by the scripts of the new document.
+func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (*js.Navigation, error) {
+	url := nav.URL
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return ErrPageClosed
+		return nil, ErrPageClosed
 	}
 	pageCtx := p.ctx
 	interceptor := p.requestInterceptor
@@ -37,33 +45,24 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 		Type:      NetworkRequestWillBeSent,
 		RequestID: reqID,
 		URL:       url,
-		Method:    http.MethodGet,
+		Method:    nav.Method,
 		Timestamp: now(),
 	})
 
 	fetchURL := url
-	var headerOverrides http.Header
-
-	// Set Referer header from current page URL (browser-like behavior).
-	p.mu.Lock()
-	prevURL := p.url
-	p.mu.Unlock()
-	if prevURL != "" {
-		headerOverrides = make(http.Header)
-		headerOverrides.Set("Referer", prevURL)
-	}
+	headerOverrides := p.navigationHeaders(nav, initiator)
 
 	// Request interception hook.
 	if interceptor != nil {
 		result, iErr := interceptor(ctx, InterceptedRequest{
 			RequestID: reqID,
 			URL:       url,
-			Method:    http.MethodGet,
+			Method:    nav.Method,
 			Stage:     StageRequest,
 		})
 		if iErr != nil {
 			p.emitFailed(reqID, url, now(), iErr.Error())
-			return fmt.Errorf("navigate %s: intercept: %w", url, iErr)
+			return nil, fmt.Errorf("navigate %s: intercept: %w", url, iErr)
 		}
 		if result != nil {
 			switch result.Action {
@@ -73,9 +72,9 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 					reason = "BlockedByClient"
 				}
 				p.emitFailed(reqID, url, now(), reason)
-				return fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
+				return nil, fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
 			case InterceptFulfill:
-				return p.handleFulfill(reqID, url, now, result)
+				return p.handleFulfill(ctx, reqID, url, now, result)
 			case InterceptContinue:
 				if result.URL != "" {
 					fetchURL = result.URL
@@ -93,29 +92,33 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 		}
 	}
 
-	resp, err := p.fetchWithOverrides(ctx, fetchURL, headerOverrides)
+	resp, err := p.send(ctx, nav, fetchURL, headerOverrides)
 	if err != nil {
 		p.emitFailed(reqID, url, now(), err.Error())
-		return fmt.Errorf("navigate %s: %w", url, err)
+		return nil, fmt.Errorf("navigate %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 
 	statusCode := resp.StatusCode
 	respHeaders := resp.Header
 	respURL := resp.Request.URL.String()
-	mimeType := mimeFromResponse(resp)
+	docURL := url
+	if resp.Request.Response != nil { // redirected
+		docURL = respURL
+	}
+	mimeType := mimeFromHeader(resp.Header)
 
 	if decompErr := network.DecompressResponse(resp); decompErr != nil {
-		return fmt.Errorf("navigate decompress %s: %w", url, decompErr)
+		return nil, fmt.Errorf("navigate decompress %s: %w", url, decompErr)
 	}
 
 	reader, err := network.DecodeResponse(resp)
 	if err != nil {
-		return fmt.Errorf("navigate decode %s: %w", url, err)
+		return nil, fmt.Errorf("navigate decode %s: %w", url, err)
 	}
 	bodyBytes, err := io.ReadAll(reader)
 	if err != nil {
-		return fmt.Errorf("navigate read %s: %w", url, err)
+		return nil, fmt.Errorf("navigate read %s: %w", url, err)
 	}
 
 	// Response-stage interception.
@@ -123,7 +126,7 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 		result, iErr := interceptor(ctx, InterceptedRequest{
 			RequestID:       reqID,
 			URL:             fetchURL,
-			Method:          http.MethodGet,
+			Method:          nav.Method,
 			Stage:           StageResponse,
 			StatusCode:      statusCode,
 			ResponseHeaders: respHeaders,
@@ -131,7 +134,7 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 		})
 		if iErr != nil {
 			p.emitFailed(reqID, url, now(), iErr.Error())
-			return fmt.Errorf("navigate %s: response intercept: %w", url, iErr)
+			return nil, fmt.Errorf("navigate %s: response intercept: %w", url, iErr)
 		}
 		if result != nil {
 			switch result.Action {
@@ -141,9 +144,9 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 					reason = "BlockedByClient"
 				}
 				p.emitFailed(reqID, url, now(), reason)
-				return fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
+				return nil, fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
 			case InterceptFulfill:
-				return p.handleFulfill(reqID, url, now, result)
+				return p.handleFulfill(ctx, reqID, url, now, result)
 			case InterceptContinue:
 				if result.RespStatusCode > 0 {
 					statusCode = result.RespStatusCode
@@ -176,28 +179,9 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 		Body:              bodyBytes,
 	})
 
-	doc, err := html.Parse(bytes.NewReader(bodyBytes))
-	if err != nil {
-		return fmt.Errorf("navigate parse %s: %w", url, err)
-	}
-
-	doc.SetQueryEngine(css.NewEngine())
-
-	// Extract resource URLs before storing the doc, while we still have
-	// exclusive access to the DOM tree (no concurrent JS mutations).
-	resourceURLs := extractResourceURLs(doc)
-
-	p.mu.Lock()
-	p.doc = doc
-	p.url = url
-	p.respHeaders = respHeaders
-	p.respStatusCode = statusCode
-	p.mu.Unlock()
-
-	// Fire background resource hint requests to mimic browser behavior.
-	go p.sendResourceHintsBg(url, resourceURLs)
-
-	return nil
+	return p.install(ctx, &document{
+		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType,
+	})
 }
 
 func (p *Page) emitFailed(reqID, url string, ts float64, errText string) {
@@ -210,7 +194,7 @@ func (p *Page) emitFailed(reqID, url string, ts float64, errText string) {
 	})
 }
 
-func (p *Page) handleFulfill(reqID, url string, now func() float64, result *InterceptResult) error {
+func (p *Page) handleFulfill(ctx context.Context, reqID, url string, now func() float64, result *InterceptResult) (*js.Navigation, error) {
 	statusCode := result.ResponseCode
 	if statusCode == 0 {
 		statusCode = 200
@@ -238,40 +222,18 @@ func (p *Page) handleFulfill(reqID, url string, now func() float64, result *Inte
 		Body:              result.ResponseBody,
 	})
 
-	doc, err := html.Parse(bytes.NewReader(result.ResponseBody))
-	if err != nil {
-		return fmt.Errorf("navigate parse fulfilled %s: %w", url, err)
-	}
-	doc.SetQueryEngine(css.NewEngine())
-
-	p.mu.Lock()
-	p.doc = doc
-	p.url = url
-	p.respHeaders = respHeaders
-	p.respStatusCode = statusCode
-	p.mu.Unlock()
-	return nil
+	mimeType := mimeFromHeader(respHeaders)
+	return p.install(ctx, &document{
+		body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true,
+	})
 }
 
-func (p *Page) fetchWithOverrides(ctx context.Context, url string, headers http.Header) (*http.Response, error) {
-	if headers == nil {
-		return p.fetcher.FetchContext(ctx, url)
-	}
-	return p.fetcher.FetchContextWithHeaders(ctx, url, headers)
-}
-
-func mimeFromResponse(resp *http.Response) string {
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
+func mimeFromHeader(h http.Header) string {
+	mimeType, _, _ := strings.Cut(h.Get("Content-Type"), ";")
+	if mimeType == "" {
 		return "text/html"
 	}
-	for i, c := range ct {
-		if c == ';' {
-			return ct[:i]
-		}
-		_ = i
-	}
-	return ct
+	return mimeType
 }
 
 func nowFunc() func() float64 {

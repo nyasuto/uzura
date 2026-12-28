@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/page"
 )
 
 // InteractParams represents the arguments for the interact tool.
@@ -22,7 +23,7 @@ type InteractParams struct {
 func InteractTool() Tool {
 	return Tool{
 		Name:        "interact",
-		Description: "ページ上の要素をクリックまたはフォーム入力する",
+		Description: "ページ上の要素をクリック、フォーム入力、またはフォーム送信する。リンクや送信ボタンで別のページへ移動した場合は navigated に移動先のURLを返すので、続きはそのURLを指定する",
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
@@ -36,8 +37,8 @@ func InteractTool() Tool {
 		},
 		"action": {
 			"type": "string",
-			"enum": ["click", "fill"],
-			"description": "実行するアクション"
+			"enum": ["click", "fill", "submit"],
+			"description": "実行するアクション。submit は要素が属するフォームを送信する（Enterキーに相当）"
 		},
 		"value": {
 			"type": "string",
@@ -67,8 +68,10 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	if params.Selector == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "selector is required"}
 	}
-	if params.Action != "click" && params.Action != "fill" {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: "action must be 'click' or 'fill'"}
+	switch params.Action {
+	case "click", "fill", "submit":
+	default:
+		return nil, &RPCError{Code: CodeInvalidParams, Message: "action must be 'click', 'fill' or 'submit'"}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), browseTimeout)
@@ -118,64 +121,44 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		}
 	}
 
-	// For NodeID-based selection, assign a temporary data attribute for JS to find
-	jsSelector := params.Selector
-	if _, ok := parseNodeSelector(params.Selector); ok {
-		tmpID := fmt.Sprintf("_uzura_node_%d", el.NodeType())
-		el.SetAttribute("data-uzura-tmp", tmpID)
-		jsSelector = fmt.Sprintf("[data-uzura-tmp=%q]", tmpID)
-		defer el.RemoveAttribute("data-uzura-tmp")
-	}
-
-	vm := p.VM()
-
+	var navigated bool
+	var done string
 	switch params.Action {
 	case "click":
-		script := fmt.Sprintf(`(function() {
-			var el = document.querySelector(%q);
-			if (!el) return "element not found";
-			var evt = new Event("click", {bubbles: true, cancelable: true});
-			el.dispatchEvent(evt);
-			return "clicked";
-		})()`, jsSelector)
-		val, evalErr := vm.Eval(script)
-		if evalErr != nil {
-			return &ToolCallResult{
-				Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("click error: %s", evalErr)}},
-				IsError: true,
-			}, nil
-		}
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("%v", val)}},
-		}, nil
-
+		done = "clicked"
+		navigated, err = p.Click(ctx, el)
 	case "fill":
-		script := fmt.Sprintf(`(function() {
-			var el = document.querySelector(%q);
-			if (!el) return "element not found";
-			el.value = %q;
-			var inputEvt = new Event("input", {bubbles: true});
-			el.dispatchEvent(inputEvt);
-			var changeEvt = new Event("change", {bubbles: true});
-			el.dispatchEvent(changeEvt);
-			return "filled";
-		})()`, jsSelector, params.Value)
-		val, evalErr := vm.Eval(script)
-		if evalErr != nil {
-			return &ToolCallResult{
-				Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("fill error: %s", evalErr)}},
-				IsError: true,
-			}, nil
-		}
+		done = "filled"
+		navigated, err = p.Fill(ctx, el, params.Value)
+	case "submit":
+		done = "submitted"
+		navigated, err = p.Submit(ctx, el)
+	}
+	if err != nil {
 		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("%v", val)}},
+			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("%s error: %s", params.Action, err)}},
+			IsError: true,
 		}, nil
 	}
-
+	if navigated {
+		session.Moved(params.URL, p)
+		done += "\n" + describeNavigation(p)
+	} else if params.Action == "submit" {
+		done = "not submitted: the page handled or canceled the submission"
+	}
 	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: "unknown action"}},
-		IsError: true,
+		Content: []ToolContent{{Type: "text", Text: done}},
 	}, nil
+}
+
+// describeNavigation tells the caller where the page went. The URL is the one
+// to pass to the next tool call.
+func describeNavigation(p *page.Page) string {
+	title := ""
+	if doc := p.Document(); doc != nil {
+		title = strings.TrimSpace(doc.Title())
+	}
+	return fmt.Sprintf("navigated: %s\nstatus: %d\ntitle: %s", p.URL(), p.ResponseStatusCode(), title)
 }
 
 // parseNodeSelector parses a "node:N" selector and returns the NodeID.

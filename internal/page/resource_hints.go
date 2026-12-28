@@ -21,14 +21,15 @@ func (p *Page) sendResourceHintsBg(pageURL string, resourceURLs []string) {
 }
 
 // extractResourceURLs collects CSS and JS URLs from <link rel="stylesheet"> and
-// <script src="..."> elements in the document.
-func extractResourceURLs(doc *dom.Document) []string {
+// <script src="..."> elements in the document. Scripts are left out when the
+// page load fetches them anyway in order to run them.
+func extractResourceURLs(doc *dom.Document, withScripts bool) []string {
 	var urls []string
-	collectResourceURLs(doc, &urls)
+	collectResourceURLs(doc, withScripts, &urls)
 	return urls
 }
 
-func collectResourceURLs(n dom.Node, urls *[]string) {
+func collectResourceURLs(n dom.Node, withScripts bool, urls *[]string) {
 	if elem, ok := n.(*dom.Element); ok {
 		switch elem.LocalName() {
 		case "link":
@@ -39,12 +40,12 @@ func collectResourceURLs(n dom.Node, urls *[]string) {
 			}
 		case "script":
 			src := elem.GetAttribute("src")
-			if src != "" {
+			if withScripts && src != "" {
 				*urls = append(*urls, src)
 			}
 		}
 	}
 	for _, child := range n.ChildNodes() {
-		collectResourceURLs(child, urls)
+		collectResourceURLs(child, withScripts, urls)
 	}
 }

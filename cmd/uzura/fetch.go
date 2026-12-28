@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 	"github.com/nyasuto/uzura/internal/page"
 	"github.com/nyasuto/uzura/internal/semantic"
@@ -16,7 +18,7 @@ import (
 func runFetch() error {
 	fs := flag.NewFlagSet("fetch", flag.ExitOnError)
 	format := fs.String("format", "text", "output format: text, json, html, markdown, semantic")
-	verbose := fs.Bool("verbose", false, "show token estimate on stderr (markdown only)")
+	verbose := fs.Bool("verbose", false, "show page console output and token estimate (markdown only) on stderr")
 	semanticDepth := fs.Int("semantic-depth", semantic.DefaultMaxDepth, "max depth for semantic tree")
 	timeout := fs.Duration("timeout", network.DefaultTimeout, "request timeout")
 	userAgent := fs.String("user-agent", network.DefaultUserAgent, "User-Agent header")
@@ -45,7 +47,14 @@ func runFetch() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	pg := page.New(&page.Options{Fetcher: f})
+	console := io.Discard
+	if *verbose {
+		console = os.Stderr
+	}
+	pg := page.New(&page.Options{
+		Fetcher:   f,
+		VMOptions: []js.Option{js.WithWriter(console)},
+	})
 	if err := pg.Navigate(ctx, url); err != nil {
 		return err
 	}
@@ -62,7 +71,7 @@ func runFetch() error {
 	case "html":
 		_, _ = fmt.Fprint(os.Stdout, dom.Serialize(doc))
 	case "markdown":
-		md := renderDocMarkdown(doc, url)
+		md := renderDocMarkdown(doc, pg.URL())
 		_, _ = fmt.Fprint(os.Stdout, md)
 		if *verbose {
 			fmt.Fprintf(os.Stderr, "estimated tokens: ~%d\n", estimateTokens(md))
