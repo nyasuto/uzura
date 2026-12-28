@@ -22,7 +22,7 @@ func runFetch() error {
 	semanticDepth := fs.Int("semantic-depth", semantic.DefaultMaxDepth, "max depth for semantic tree")
 	timeout := fs.Duration("timeout", network.DefaultTimeout, "request timeout")
 	userAgent := fs.String("user-agent", network.DefaultUserAgent, "User-Agent header")
-	obeyRobots := fs.Bool("obey-robots", false, "refuse pages, redirects and scripts that robots.txt disallows")
+	obeyRobots := fs.Bool("obey-robots", false, "refuse pages, redirects and scripts that robots.txt disallows, and hosts whose robots.txt cannot be read")
 	runScripts := fs.Bool("js", false, "run the scripts contained in the page")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
