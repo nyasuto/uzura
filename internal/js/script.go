@@ -9,9 +9,9 @@ import (
 	"github.com/nyasuto/uzura/internal/dom"
 )
 
-// ScriptLoader returns the source of an external script. src is the value of
-// the src attribute.
-type ScriptLoader func(src string) (string, error)
+// ScriptLoader returns the source of the external script at url, which is
+// absolute.
+type ScriptLoader func(ctx context.Context, url string) (string, error)
 
 // ExecuteScripts finds and executes all inline <script> tags in document order.
 // Deferred scripts run after all non-deferred scripts.
@@ -50,22 +50,57 @@ func (vm *VM) LoadScripts(ctx context.Context, load ScriptLoader) error {
 // halted reports whether the page must not run any more scripts.
 func (vm *VM) halted() bool { return vm.stopped() || vm.pendingNav != nil }
 
-func executeScripts(vm *VM, doc *dom.Document, load ScriptLoader) []error {
-	var now, deferred []*dom.Element
-	for _, s := range doc.GetElementsByTagName("script") {
-		external := s.HasAttribute("src")
-		if (external && load == nil) || !isClassicScript(s) {
+// HasPageCode reports whether loading doc runs any of its JavaScript: a script
+// or a load handler on the body.
+func HasPageCode(doc *dom.Document) bool {
+	if body := doc.Body(); body != nil && body.HasAttribute("onload") {
+		return true
+	}
+	return len(runnableScripts(doc)) > 0
+}
+
+// ExternalScripts returns the absolute URLs of the scripts that loading the
+// bound document fetches, in the order in which they run. Scripts with an
+// unusable URL are left out; LoadScripts reports them.
+func (vm *VM) ExternalScripts() []string {
+	if vm.binder == nil {
+		return nil
+	}
+	var urls []string
+	for _, s := range runnableScripts(vm.binder.doc) {
+		if !s.HasAttribute("src") {
 			continue
 		}
+		if u, err := vm.ResolveURL(s.GetAttribute("src")); err == nil {
+			urls = append(urls, u.String())
+		}
+	}
+	return urls
+}
+
+// runnableScripts returns the scripts of doc in the order in which they run.
+func runnableScripts(doc *dom.Document) []*dom.Element {
+	var now, deferred []*dom.Element
+	for _, s := range doc.GetElementsByTagName("script") {
+		if !isClassicScript(s) {
+			continue
+		}
+		external := s.HasAttribute("src")
 		if s.HasAttribute("defer") || (external && s.HasAttribute("async")) {
 			deferred = append(deferred, s)
 		} else {
 			now = append(now, s)
 		}
 	}
+	return append(now, deferred...)
+}
 
+func executeScripts(vm *VM, doc *dom.Document, load ScriptLoader) []error {
 	var errs []error
-	for _, s := range append(now, deferred...) {
+	for _, s := range runnableScripts(doc) {
+		if load == nil && s.HasAttribute("src") {
+			continue
+		}
 		if vm.halted() {
 			break
 		}
@@ -95,8 +130,11 @@ func execScript(vm *VM, s *dom.Element, load ScriptLoader) error {
 	name, code := "inline script", s.TextContent()
 	if s.HasAttribute("src") {
 		name = s.GetAttribute("src")
-		var err error
-		if code, err = load(name); err != nil {
+		u, err := vm.ResolveURL(name)
+		if err != nil {
+			return err
+		}
+		if code, err = load(vm.ctx, u.String()); err != nil {
 			return err
 		}
 	}

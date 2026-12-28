@@ -89,6 +89,7 @@ type Page struct {
 	closeObserver      CloseObserver
 	closed             bool
 	disableScripts     bool
+	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
 }
 
 // Options configures a Page.
