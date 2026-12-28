@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+
+	"github.com/nyasuto/uzura/internal/version"
 )
 
 const (
 	protocolVersion = "2024-11-05"
 	serverName      = "uzura"
-	serverVersion   = "0.1.0"
 )
 
 // Handler is a function that handles an MCP method call.
@@ -172,7 +173,7 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, error) {
 		},
 		ServerInfo: AppInfo{
 			Name:    serverName,
-			Version: serverVersion,
+			Version: version.Current(),
 		},
 	}, nil
 }

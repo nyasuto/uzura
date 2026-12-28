@@ -3,10 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
-)
 
-// Version is set at build time or defaults to "dev".
-var Version = "dev"
+	"github.com/nyasuto/uzura/internal/version"
+)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -16,8 +15,8 @@ func main() {
 	}
 
 	switch os.Args[1] {
-	case "version":
-		fmt.Println("uzura", Version)
+	case "version", "--version":
+		fmt.Println("uzura", version.Current())
 	case "parse":
 		if err := runParse(); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

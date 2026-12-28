@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nyasuto/uzura/internal/cdp"
+	"github.com/nyasuto/uzura/internal/version"
 )
 
 func startTestServer(t *testing.T, opts ...cdp.ServerOption) *cdp.Server {
@@ -63,6 +64,36 @@ func TestDiscoveryVersion(t *testing.T) {
 	}
 	if info.WebSocketURL == "" {
 		t.Error("WebSocketURL is empty")
+	}
+}
+
+func TestBrowserVersionDefault(t *testing.T) {
+	s := startTestServer(t, cdp.WithAddr("127.0.0.1:0"))
+	cdp.Setup(s, cdp.SetupOptions{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://"+s.Addr()+"/devtools/page/default", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	if err = conn.Write(ctx, websocket.MessageText, []byte(`{"id":1,"method":"Browser.getVersion"}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Result struct {
+			Product string `json:"product"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Uzura/" + version.Current(); response.Result.Product != want {
+		t.Errorf("Browser.getVersion product = %q, want %q", response.Result.Product, want)
 	}
 }
 

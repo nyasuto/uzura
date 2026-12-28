@@ -49,6 +49,39 @@ jobs:
         with:
           files: coverage.out
 
+  release-smoke:
+    name: Release Version (snapshot)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: .github/go-version
+          check-latest: true
+
+      - name: Build a local-only GoReleaser snapshot
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: latest
+          args: build --snapshot --clean --single-target
+
+      - name: Check embedded version
+        run: |
+          version="$(jq -er '.version | select(length > 0 and . != "dev")' dist/metadata.json)"
+          set -- dist/*/uzura
+          test "$#" -eq 1
+          test "$("$1" version)" = "uzura $version"
+          test "$("$1" --version)" = "uzura $version"
+          initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}'
+          mcp_version="$(printf '%s\n' "$initialize" | "$1" mcp | jq -er '.result.serverInfo.version')"
+          test "$mcp_version" = "$version"
+
   vulncheck:
     name: Vulnerability Check
     runs-on: ubuntu-latest

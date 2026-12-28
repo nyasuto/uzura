@@ -3,6 +3,8 @@ version: 2
 builds:
   - main: ./cmd/uzura
     binary: uzura
+    ldflags:
+      - -s -w -X github.com/nyasuto/uzura/internal/version.release={{ .Version }}
     env:
       - CGO_ENABLED=0
     goos:

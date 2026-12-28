@@ -50,6 +50,8 @@ MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Deskto
 go install github.com/nyasuto/uzura/cmd/uzura@latest
 ```
 
+インストール済みのバージョンは `uzura --version`（または `uzura version`）で確認できます。
+
 ## 使い方
 
 ### MCP サーバー（Claude Code / Claude Desktop 統合）

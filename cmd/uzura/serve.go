@@ -25,7 +25,6 @@ func runServe() error {
 	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
 	s := cdp.NewServer(
 		cdp.WithAddr(addr),
-		cdp.WithBrowserVersion(fmt.Sprintf("Uzura/%s", Version)),
 	)
 	cdp.Setup(s, cdp.SetupOptions{EnableScripts: *runScripts})
 

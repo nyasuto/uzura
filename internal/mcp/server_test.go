@@ -3,6 +3,8 @@ package mcp
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/nyasuto/uzura/internal/version"
 )
 
 func TestServer_Initialize(t *testing.T) {
@@ -31,6 +33,9 @@ func TestServer_Initialize(t *testing.T) {
 	}
 	if result.ServerInfo.Name != serverName {
 		t.Errorf("server name = %q, want %q", result.ServerInfo.Name, serverName)
+	}
+	if result.ServerInfo.Version != version.Current() {
+		t.Errorf("server version = %q, want %q", result.ServerInfo.Version, version.Current())
 	}
 	if result.Capabilities.Tools == nil {
 		t.Error("expected tools capability")

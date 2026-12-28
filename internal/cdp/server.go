@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"github.com/coder/websocket"
+
+	"github.com/nyasuto/uzura/internal/version"
 )
 
 // defaultAddr is reachable only from this machine.
@@ -62,7 +64,7 @@ func NewServer(opts ...ServerOption) *Server {
 		sessionHandlers: make(map[string]SessionHandler),
 		scopes:          make(map[string]*handlerScope),
 		addr:            defaultAddr,
-		browserVersion:  "Uzura/dev",
+		browserVersion:  "Uzura/" + version.Current(),
 		protocolVersion: "1.3",
 		userAgent:       "Uzura",
 	}
