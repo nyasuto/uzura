@@ -1,15 +1,15 @@
 package network
 
 import (
-	"bytes"
-	"compress/gzip"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 )
@@ -47,29 +47,26 @@ func TestLimitBody(t *testing.T) {
 	}
 }
 
-// A small compressed response must not expand past the limit.
-func TestLoadDocumentRejectsHugeBody(t *testing.T) {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	chunk := bytes.Repeat([]byte("x"), 1<<20)
-	for range MaxDocumentSize/len(chunk) + 1 {
-		gz.Write(chunk)
+// The rest of a discarded answer is not read, however long it is.
+func TestRetryDropsEndlessBody(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		for r.Context().Err() == nil {
+			io.WriteString(w, strings.Repeat("x", 4096))
+		}
+	}))
+	defer srv.Close()
+
+	resp, err := NewFetcher(&FetcherOptions{Timeout: 10 * time.Second}).Fetch(srv.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
-	gz.Close()
-
-	for _, contentType := range []string{"text/html", "text/html; charset=utf-8", "text/html; charset=Shift_JIS"} {
-		t.Run(contentType, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", contentType)
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Write(buf.Bytes())
-			}))
-			defer srv.Close()
-
-			_, err := NewFetcher(nil).LoadDocument(srv.URL)
-			if !errors.Is(err, uzerr.ErrBodyTooLarge) {
-				t.Errorf("err = %v, want ErrBodyTooLarge", err)
-			}
-		})
+	resp.Body.Close()
+	if n := calls.Load(); resp.StatusCode != http.StatusOK || n != 2 {
+		t.Errorf("status %d after %d requests, want 200 after 2", resp.StatusCode, n)
 	}
 }

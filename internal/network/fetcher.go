@@ -46,7 +46,9 @@ type FetcherOptions struct {
 	UserAgent     string
 	Timeout       time.Duration
 	EnableCookies bool
-	ObeyRobots    bool
+	// ObeyRobots refuses requests that robots.txt disallows for UserAgent. They
+	// fail with ErrRobotsDisallowed.
+	ObeyRobots bool
 	// CookieJar provides an external cookie jar. When set, EnableCookies is
 	// ignored and this jar is used directly.
 	CookieJar CookieJar
@@ -60,7 +62,6 @@ type Fetcher struct {
 	client     *http.Client
 	userAgent  string
 	obeyRobots bool
-	robots     robotsCache
 	ownAddrs   func() ([]net.Addr, error) // the addresses of this machine
 
 	isPrivateOverride func(netip.AddrPort) bool // see FetcherOptions.IsPrivate
@@ -129,8 +130,7 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	}
 
 	client := &http.Client{
-		Transport: newTransport(nil),
-		Timeout:   timeout,
+		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Count per request chain: the client outlives a single navigation.
 			if len(via) > MaxRedirects {
@@ -158,15 +158,25 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		isPrivate = opts.IsPrivate
 	}
 
-	return &Fetcher{
+	f := &Fetcher{
 		client:     client,
 		userAgent:  ua,
 		obeyRobots: obeyRobots,
-		robots:     robotsCache{rules: make(map[string]*robotsRules)},
 		ownAddrs:   net.InterfaceAddrs,
 
 		isPrivateOverride: isPrivate,
 	}
+	client.Transport = f.transport(nil)
+	return f
+}
+
+// transport returns what the client of f sends its requests with. See
+// newTransport for control.
+func (f *Fetcher) transport(control func(network, address string, c syscall.RawConn) error) http.RoundTripper {
+	if f.obeyRobots {
+		return newRobotsTransport(newTransport(control), f.userAgent, f.client.Timeout)
+	}
+	return newTransport(control)
 }
 
 // Fetch retrieves the resource at the given URL.
@@ -255,7 +265,7 @@ func setHeaders(req *http.Request, h http.Header) {
 
 // isRetryable returns true for transient network errors worth retrying.
 func isRetryable(err error) bool {
-	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) {
+	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) || errors.Is(err, uzerr.ErrRobotsDisallowed) {
 		return false
 	}
 	// Connection reset, refused, timeout
