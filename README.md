@@ -123,9 +123,10 @@ browse    {"page_id": "p_k3x9a2qf", "url": "https://example.com/settings"}      
 | `redirected: <URL>` | 転送されて別の URL に着いた。`url` で続けるときは、元の URL を渡します |
 | `cached: loaded 3m5s ago` | 保持していた内容を返した（`browse` だけ） |
 | `blocked: ...` | ボット対策（Cloudflare、AWS WAF、DataDome、HUMAN）のページが返ってきた |
+| `not followed: ...` | ページの script が別のページへ移ろうとして失敗した。移る前のページを返します。失敗したのは移動だけなので、送信などの操作はやり直さないでください |
 | `needs js: ...` | ページの script が動かないと内容がほとんどない。`js: true` で読める見込みがあるか、Uzura では動かせない可能性があるかも示します |
 
-`interact` などでページを移動したときは、`navigated` の結果に `blocked` と `needs js` を足します。
+`interact` などでページを移動したときは、`navigated` の結果に `blocked`、`not followed`、`needs js` を足します。移動しなかったときも、`not followed` は付きます。
 
 一度開いたページは、同じ URL なら取り直しません。最新の内容が必要なときは、`browse` に `reload: true` を渡します。渡した `url` を取り直し、`page_id` だけならいまの URL を取り直します。Cookie は残り、入力途中の値は消えます。フォームの送信結果のページでは、送信をやり直さず、その URL を GET で開きます。
 
@@ -150,6 +151,7 @@ uzura parse --format markdown index.html
 
 # URL フェッチ
 uzura fetch https://example.com
+# --js で script による移動に失敗したときは、移る前のページを出力し、stderr に警告を出す（終了コードは 0）
 uzura fetch --format markdown https://example.com
 uzura fetch --format semantic --semantic-depth 5 https://example.com
 uzura fetch --js https://example.com   # ページの script を実行してから出力

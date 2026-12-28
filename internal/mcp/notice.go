@@ -34,9 +34,36 @@ func openNotice(ref PageRef, p *heldPage) string {
 		lines = append(lines, fmt.Sprintf("status: %d", status))
 	}
 	if u := p.URL(); ref.URL != "" && u != ref.URL {
-		lines = append(lines, "redirected: "+u)
+		lines = append(lines, "redirected: "+shorten(u))
 	}
-	return strings.Join(append(lines, unreadableReasons(p)...), "\n")
+	return strings.Join(append(lines, documentNotices(p)...), "\n")
+}
+
+// documentNotices says what is unusual about the current document of p,
+// however the caller got there. The kinds of notices are also listed in
+// noticeDescription and in the README.
+func documentNotices(p *heldPage) []string {
+	return append(strandedNotice(p), unreadableReasons(p)...)
+}
+
+// strandedNotice tells where the scripts of the page wanted to go in vain.
+func strandedNotice(p *heldPage) []string {
+	err := p.StrandedBy()
+	if err == nil {
+		return nil
+	}
+	return []string{fmt.Sprintf("not followed: the page's scripts tried to go on to %s: %s", shorten(err.URL), shorten(err.Reason()))}
+}
+
+// shorten limits what a page can put into a notice, which comes with every
+// result and does not count towards max_length. The URL after "navigated" stays
+// whole, because callers may need it to go on.
+func shorten(s string) string {
+	const limit = 200
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit]) + "..."
 }
 
 // unreadableReasons says what keeps the content of the page from being read.

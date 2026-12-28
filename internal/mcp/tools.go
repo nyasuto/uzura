@@ -105,7 +105,7 @@ func (r *ToolRegistry) Call(name string, arguments json.RawMessage) (*ToolCallRe
 var lifetimeDescription = fmt.Sprintf("%d分使わないページと、%d件を超えた分の古いページは自動で閉じる。", int(pageIdleTimeout.Minutes()), maxPages)
 
 // noticeDescription explains the item that openNotice adds to a result.
-const noticeDescription = "普段と違うときは、本文の前に別の項目で知らせる: status（200以外）、redirected（転送先。url で続けるときは元のURLを渡す）、blocked（ボット対策に止められた）、needs js（scriptがないと内容がない）"
+const noticeDescription = "普段と違うときは、本文の前に別の項目で知らせる: status（200以外）、redirected（転送先。url で続けるときは元のURLを渡す）、blocked（ボット対策に止められた）、not followed（scriptによる移動に失敗した。返したのは移る前のページ。失敗したのは移動だけなので、操作はやり直さない）、needs js（scriptがないと内容がない）"
 
 // BrowseTool returns the tool definition for the browse tool.
 func BrowseTool() Tool {

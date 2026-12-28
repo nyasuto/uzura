@@ -100,8 +100,11 @@ func handleInteract(session *PageSession, arguments json.RawMessage) (*ToolCallR
 	}
 	if navigated {
 		done += "\n" + describeNavigation(params.PageRef, p)
-	} else if params.Action == "submit" {
-		done = "not submitted: the page handled or canceled the submission"
+	} else {
+		if params.Action == "submit" {
+			done = "not submitted: the page handled or canceled the submission"
+		}
+		done = strings.Join(append([]string{done}, strandedNotice(p)...), "\n")
 	}
 	return &ToolCallResult{
 		Content: []ToolContent{{Type: "text", Text: done}},
@@ -120,5 +123,5 @@ func describeNavigation(ref PageRef, p *heldPage) string {
 		js = "\njs: true"
 	}
 	lines := []string{fmt.Sprintf("navigated: %s%s\nstatus: %d\ntitle: %s", p.URL(), js, p.ResponseStatusCode(), title)}
-	return strings.Join(append(lines, unreadableReasons(p)...), "\n")
+	return strings.Join(append(lines, documentNotices(p)...), "\n")
 }
