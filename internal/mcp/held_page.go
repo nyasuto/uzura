@@ -41,9 +41,8 @@ func (h *heldPage) ResponseStatusCode() int { return h.page.ResponseStatusCode()
 // ResponseHeaders returns the HTTP headers of the current document.
 func (h *heldPage) ResponseHeaders() http.Header { return h.page.ResponseHeaders() }
 
-// StrandedBy returns why the current document could not go on to where its
-// scripts wanted to, or nil.
-func (h *heldPage) StrandedBy() error { return h.page.StrandedBy() }
+// StrandedBy returns where the scripts of the page wanted to go in vain, or nil.
+func (h *heldPage) StrandedBy() *page.StrandedError { return h.page.StrandedBy() }
 
 // LoadedAt returns when the current document was loaded.
 func (h *heldPage) LoadedAt() time.Time { return h.page.LoadedAt() }

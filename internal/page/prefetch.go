@@ -11,10 +11,12 @@ import (
 // Browsers use the same number of connections per host.
 const maxScriptFetches = 6
 
-// maxPrefetched is how many bytes of scripts may wait for their turn. Without
-// it a small compressed page could fill the memory. Scripts that do not fit are
-// fetched when it is their turn.
-const maxPrefetched = 20 << 20
+// maxPrefetched is after how many bytes no further script of a page load is
+// prefetched. Without it a small compressed page could fill the memory. The
+// rest is fetched when it is its turn. Downloads that have started by then are
+// finished, so up to maxScriptFetches scripts can come on top. It is a variable
+// for the tests.
+var maxPrefetched int64 = 20 << 20
 
 // errNotPrefetched is the result of a download that was left out.
 var errNotPrefetched = errors.New("script not prefetched")
@@ -23,7 +25,7 @@ var errNotPrefetched = errors.New("script not prefetched")
 type scriptFetches struct {
 	byURL   map[string]*scriptFetch
 	workers sync.WaitGroup
-	size    atomic.Int64 // bytes downloaded so far
+	size    atomic.Int64 // bytes downloaded, which byURL keeps until the end of the load
 }
 
 // scriptFetch is the download of one external script. The result may be read

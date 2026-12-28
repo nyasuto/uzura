@@ -122,6 +122,9 @@ func TestSubprocess_ScriptsLeadNowhere(t *testing.T) {
 	mux.HandleFunc("/order", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `<title>order %d</title><p>thank you</p><script>location.href = "/dead"</script>`, orders.Add(1))
 	})
+	mux.HandleFunc("/long", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<title>x</title><script>location.href = "/dead?" + "a".repeat(100000)</script>`)
+	})
 	mux.HandleFunc("/dead", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
@@ -136,6 +139,12 @@ func TestSubprocess_ScriptsLeadNowhere(t *testing.T) {
 	c := p.callTool(t, "browse", map[string]any{"url": ts.URL + "/order", "js": true}).Content
 	if len(c) != 2 || !strings.HasSuffix(c[0].Text, "\n"+notice) || !strings.Contains(c[1].Text, "thank you") || orders.Load() != 1 {
 		t.Errorf("browse: %+v, %d orders", c, orders.Load())
+	}
+
+	// The page decides on the URL, so it must not be able to fill the notice.
+	c = p.callTool(t, "browse", map[string]any{"url": ts.URL + "/long", "js": true}).Content
+	if len(c) != 2 || !strings.Contains(c[0].Text, "not followed") || len(c[0].Text) > 600 {
+		t.Errorf("notice about a long URL: %.700q", c[0].Text)
 	}
 }
 

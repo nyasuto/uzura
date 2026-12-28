@@ -1,10 +1,8 @@
 package mcp
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -42,23 +40,29 @@ func openNotice(ref PageRef, p *heldPage) string {
 }
 
 // documentNotices says what is unusual about the current document of p,
-// however the caller got there.
+// however the caller got there. The kinds of notices are also listed in
+// noticeDescription and in the README.
 func documentNotices(p *heldPage) []string {
-	var lines []string
-	if err := p.StrandedBy(); err != nil {
-		lines = append(lines, "not followed: the page's scripts tried to go on to "+briefly(err))
-	}
-	return append(lines, unreadableReasons(p)...)
+	return append(strandedNotice(p), unreadableReasons(p)...)
 }
 
-// briefly names the URL of a failed request once. The full error repeats it at
-// every step that it passed through.
-func briefly(err error) string {
-	var failed *url.Error
-	if errors.As(err, &failed) {
-		return failed.URL + ": " + failed.Err.Error()
+// strandedNotice tells where the scripts of the page wanted to go in vain.
+func strandedNotice(p *heldPage) []string {
+	err := p.StrandedBy()
+	if err == nil {
+		return nil
 	}
-	return err.Error()
+	return []string{fmt.Sprintf("not followed: the page's scripts tried to go on to %s: %s", shorten(err.URL), shorten(err.Reason()))}
+}
+
+// shorten limits what a page can put into a notice, which comes with every
+// result and does not count towards max_length.
+func shorten(s string) string {
+	const limit = 200
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit]) + "..."
 }
 
 // unreadableReasons says what keeps the content of the page from being read.

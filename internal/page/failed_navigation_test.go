@@ -2,7 +2,6 @@ package page
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -22,11 +20,10 @@ import (
 // answered all the same, so it must not look as if it had to be repeated.
 func TestScriptsLeadNowhere(t *testing.T) {
 	tests := []struct {
-		name, script string
-		want         error // nil for any
+		name, script, to, reason string
 	}{
-		{"dead server", `location.href = "http://127.0.0.1:1/"`, nil},
-		{"loop", `location.reload()`, uzerr.ErrTooManyRedirects},
+		{"dead server", `location.href = "http://127.0.0.1:1/"`, "http://127.0.0.1:1/", "connection refused"},
+		{"loop", `location.reload()`, "/order", "too many redirects"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,7 +47,7 @@ func TestScriptsLeadNowhere(t *testing.T) {
 			if p.URL() != srv.URL+"/order" || p.Document().Title() != "ordered" {
 				t.Errorf("at %s %q", p.URL(), p.Document().Title())
 			}
-			if err := p.StrandedBy(); err == nil || tt.want != nil && !errors.Is(err, tt.want) {
+			if err := p.StrandedBy(); err == nil || err.URL != tt.to && err.URL != srv.URL+tt.to || !strings.Contains(err.Reason(), tt.reason) {
 				t.Errorf("StrandedBy = %v", err)
 			}
 			if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil || p.StrandedBy() != nil {
@@ -62,23 +59,73 @@ func TestScriptsLeadNowhere(t *testing.T) {
 
 // An action that ran out of time must not submit its form with the next one.
 func TestInterruptedActionDoesNotNavigateLater(t *testing.T) {
-	var posts atomic.Int32
+	const loop = `for (;;) {}`
+	for name, handler := range map[string]string{
+		"button":             loop,
+		"timer":              `setTimeout(function() { document.forms[0].submit() }, 0); ` + loop,
+		"timer behind timer": `e.preventDefault(); setTimeout(function() { ` + loop + ` }, 0); setTimeout(function() { document.forms[0].submit() }, 1)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var posts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+				}
+				fmt.Fprintf(w, `<body><form method="post" action="/buy"><input id="q"><button id="go">buy</button></form>
+					<script>setTimeout(function() { document.title = "from the page" }, 1050)
+					document.getElementById("go").addEventListener("click", function(e) { %s })</script>`, handler)
+			}))
+			defer srv.Close()
+			p := open(t, srv.URL+"/")
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			if _, err := p.Click(ctx, find(t, p, "#go")); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want DeadlineExceeded", err)
+			}
+			if moved, err := p.Fill(context.Background(), find(t, p, "#q"), "x"); moved || err != nil || posts.Load() != 0 {
+				t.Errorf("moved = %v, err = %v, %d posts", moved, err, posts.Load())
+			}
+			if got := p.Document().Title(); got != "from the page" {
+				t.Errorf("title = %q: the timers of the page itself are to go on", got)
+			}
+		})
+	}
+}
+
+// Closing the page is not a failure of its scripts.
+func TestCloseWhileScriptsNavigate(t *testing.T) {
+	waiting := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			posts.Add(1)
+		if r.URL.Path == "/slow" {
+			close(waiting)
+			<-r.Context().Done()
+			return
 		}
-		fmt.Fprint(w, `<body><form method="post" action="/buy"><input id="q"><button id="go">buy</button></form>
-			<script>document.getElementById("go").addEventListener("click", function() { for (;;) {} })</script>`)
+		fmt.Fprint(w, `<script>location.href = "/slow"</script>`)
 	}))
 	defer srv.Close()
-	p := open(t, srv.URL+"/")
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if _, err := p.Click(ctx, find(t, p, "#go")); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	p := newPage()
+	go func() {
+		<-waiting
+		p.Close()
+	}()
+	if err := p.Navigate(context.Background(), srv.URL+"/"); !errors.Is(err, ErrPageClosed) {
+		t.Errorf("err = %v, want ErrPageClosed", err)
 	}
-	if moved, err := p.Fill(context.Background(), find(t, p, "#q"), "x"); moved || err != nil || posts.Load() != 0 {
-		t.Errorf("moved = %v, err = %v, %d posts", moved, err, posts.Load())
+}
+
+// A script that is kept from navigating does not concern later actions.
+func TestStrandedByIsAboutTheLastAction(t *testing.T) {
+	l := newLANTest(t, `<button id="later" onclick="setTimeout(function() { location.href = 'LAN/x' }, 5)">x</button><b id="b">x</b>`)
+	p, _ := l.open(t, l.public+"/", true)
+	for _, step := range [][2]string{{"#later", l.lan + "/x"}, {"#b", ""}} {
+		sel, stranded := step[0], step[1]
+		if _, err := p.Click(context.Background(), find(t, p, sel)); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.StrandedBy(); (err != nil) != (stranded != "") || err != nil && err.URL != stranded {
+			t.Errorf("after clicking %s: StrandedBy = %v", sel, err)
+		}
 	}
 }
 
@@ -135,46 +182,80 @@ func TestFulfilledResponseOfLANPageCanReachLAN(t *testing.T) {
 	}
 }
 
+// The observer sees what a client of the protocol expects, also if an
+// interceptor changes the course of events.
+func TestInterceptedLoadIsReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	load := func(change func(InterceptedRequest) *InterceptResult) (p *Page, last NetworkEvent) {
+		p = New(&Options{
+			NetworkObserver: func(e NetworkEvent) {
+				if e.Type != NetworkLoadingFinished {
+					last = e
+				}
+			},
+			RequestInterceptor: func(_ context.Context, req InterceptedRequest) (*InterceptResult, error) { return change(req), nil },
+		})
+		t.Cleanup(func() { p.Close() })
+		_ = p.Navigate(context.Background(), srv.URL+"/a")
+		return p, last
+	}
+
+	if _, e := load(func(InterceptedRequest) *InterceptResult {
+		return &InterceptResult{Action: InterceptFail, ErrorReason: "AccessDenied"}
+	}); e.Type != NetworkLoadingFailed || e.ErrorText != "AccessDenied" {
+		t.Errorf("blocked: %+v", e)
+	}
+	if p, e := load(func(req InterceptedRequest) *InterceptResult {
+		if req.Stage == StageRequest {
+			return &InterceptResult{Action: InterceptContinue, URL: srv.URL + "/b"}
+		}
+		return nil
+	}); e.Type != NetworkResponseReceived || e.URL != srv.URL+"/b" || p.URL() != srv.URL+"/a" {
+		t.Errorf("sent elsewhere: %+v, page at %s", e, p.URL())
+	}
+	if p, e := load(func(req InterceptedRequest) *InterceptResult {
+		if req.Stage == StageResponse {
+			return &InterceptResult{Action: InterceptContinue, RespStatusCode: 418, RespHeaders: map[string]string{"X-A": "1"}}
+		}
+		return nil
+	}); e.StatusCode != 418 || p.ResponseStatusCode() != 418 || p.ResponseHeaders().Get("X-A") != "1" {
+		t.Errorf("response changed: %+v, page has %d %v", e, p.ResponseStatusCode(), p.ResponseHeaders())
+	}
+}
+
 // Scripts beyond the limit still run, but are not all held at the same time.
 func TestPrefetchIsLimited(t *testing.T) {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	fmt.Fprintf(gz, "n++; /*%s*/", strings.Repeat("a", 5<<20))
-	gz.Close()
-	const scripts = 20
+	const scripts, size, limit = 40, 1000, 5000
+	defer func(old int64) { maxPrefetched = old }(maxPrefetched)
+	maxPrefetched = limit
+
 	var early atomic.Int32
-	slow := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/":
-			fmt.Fprint(w, `<script src="/slow.js"></script>`)
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<script src="/first.js"></script>`)
 			for i := range scripts {
-				fmt.Fprintf(w, `<script src="/s%d.js"></script>`, i)
+				fmt.Fprintf(w, `<script src="/%d.js"></script>`, i)
 			}
 			fmt.Fprint(w, `<script>document.title = n</script>`)
-		case r.URL.Path == "/slow.js":
-			select { // long enough for the others to be downloaded, if they were
-			case <-time.After(700 * time.Millisecond):
-			case <-r.Context().Done():
+		case "/first.js":
+			// Wait until no other script is requested any more.
+			for before := int32(-1); early.Load() != before; time.Sleep(200 * time.Millisecond) {
+				before = early.Load()
 			}
-			close(slow)
+			if n := early.Load(); n > limit/size+maxScriptFetches {
+				t.Errorf("%d scripts were waiting", n)
+			}
 			fmt.Fprint(w, "var n = 0")
-		case strings.HasPrefix(r.URL.Path, "/s"):
-			select {
-			case <-slow:
-			default:
-				early.Add(1)
-			}
-			w.Header().Set("Content-Encoding", "gzip")
-			_, _ = w.Write(buf.Bytes())
+		default:
+			early.Add(1)
+			fmt.Fprintf(w, "n++; /*%s*/", strings.Repeat("a", size))
 		}
 	}))
 	defer srv.Close()
 	p := open(t, srv.URL+"/")
 	if got := p.Document().Title(); got != fmt.Sprint(scripts) {
 		t.Errorf("%s scripts ran, want %d", got, scripts)
-	}
-	if n := early.Load(); n*5<<20 > maxPrefetched+maxScriptFetches*5<<20 {
-		t.Errorf("%d scripts were waiting", n)
 	}
 }

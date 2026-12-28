@@ -38,8 +38,11 @@ func (p *Page) Evaluate(ctx context.Context, script string) (value interface{}, 
 
 // Run gives action exclusive use of the VM, lets timers that come due within
 // settle run, and then performs the navigation that was asked for, if any. It
-// reports whether that happened. action must not call Run.
+// reports whether that happened. If the scripts of the page wanted to go
+// somewhere, or on from the new page, but could not, StrandedBy tells where.
+// That is not an error. action must not call Run.
 func (p *Page) Run(ctx context.Context, settle time.Duration, action func(*js.VM) error) (navigated bool, err error) {
+	p.setStranded(nil) // that was about an earlier action
 	nav, err := p.runInVM(ctx, settle, action)
 	if err != nil || nav == nil {
 		return false, err
@@ -50,12 +53,17 @@ func (p *Page) Run(ctx context.Context, settle time.Duration, action func(*js.VM
 
 func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*js.VM) error) (nav *js.Navigation, err error) {
 	err = p.WithVM(func(vm *js.VM) error {
+		lastTimer := vm.LastTimer()
 		actionErr := action(vm)
 		if actionErr == nil {
 			actionErr = vm.RunTimers(ctx, settle)
 		}
 		// Taken in any case: a failed action must not navigate later.
 		nav = vm.TakeNavigation()
+		if ctx.Err() != nil {
+			// Neither may the timers of an action that was cut off.
+			vm.DropTimersAfter(lastTimer)
+		}
 		return actionErr
 	})
 	if err != nil {

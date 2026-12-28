@@ -95,6 +95,25 @@ func (el *eventLoop) clearTimer(id int) {
 	}
 }
 
+// LastTimer returns the ID of the timer that was set last, for DropTimersAfter.
+func (vm *VM) LastTimer() int {
+	vm.loop.mu.Lock()
+	defer vm.loop.mu.Unlock()
+	return vm.loop.nextID
+}
+
+// DropTimersAfter clears the timers that were set after the one with this ID.
+func (vm *VM) DropTimersAfter(id int) {
+	vm.loop.mu.Lock()
+	defer vm.loop.mu.Unlock()
+	for _, entry := range vm.loop.timers {
+		if entry.id > id {
+			entry.cleared = true
+			delete(vm.loop.byID, entry.id)
+		}
+	}
+}
+
 // next returns the earliest live timer if it is due by deadline, or nil.
 func (el *eventLoop) next(deadline time.Time) *timerEntry {
 	el.mu.Lock()

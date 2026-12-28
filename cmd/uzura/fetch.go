@@ -60,6 +60,10 @@ func runFetch() error {
 	if err := pg.Navigate(ctx, url); err != nil {
 		return err
 	}
+	if err := pg.StrandedBy(); err != nil {
+		// The output is that of the page before.
+		fmt.Fprintf(os.Stderr, "warning: the page's scripts %s\n", err)
+	}
 	doc := pg.Document()
 
 	switch *format {

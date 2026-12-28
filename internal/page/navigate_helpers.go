@@ -15,7 +15,9 @@ import (
 
 // Navigate loads the document at the given URL.
 // It performs: fetch → decode → parse → DOM construction. With EnableScripts it
-// then runs the scripts and follows any navigation they asked for.
+// then runs the scripts and follows any navigation they asked for. If that
+// fails, the page stays at the last document that did load, and StrandedBy
+// tells why; the error is only about the document at url.
 func (p *Page) Navigate(ctx context.Context, url string) error {
 	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
 	return err
@@ -54,7 +56,7 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 			Timestamp: now(),
 			ErrorText: failureText(err),
 		})
-		return nil, fmt.Errorf("navigate %s: %w", nav.URL, err)
+		return nil, err
 	}
 	p.emit(NetworkEvent{
 		Type:        NetworkResponseReceived,

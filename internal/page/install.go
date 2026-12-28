@@ -49,34 +49,62 @@ type document struct {
 // last document that did load, and StrandedBy tells why.
 func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
 	for hops := 0; ; hops++ {
+		var next *js.Navigation
 		if hops > maxClientRedirects {
-			p.strand(fmt.Errorf("navigate %s: %w: scripts kept navigating", nav.URL, uzerr.ErrTooManyRedirects))
-			return true, nil
+			err = fmt.Errorf("%w: scripts kept navigating", uzerr.ErrTooManyRedirects)
+		} else {
+			next, err = p.load(ctx, nav, initiator)
 		}
-		next, err := p.load(ctx, nav, initiator)
-		if err != nil {
-			moved = hops > 0
-			offLimits := nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress)
-			if errors.Is(err, ErrPageClosed) || !moved && !offLimits {
-				return moved, err
-			}
-			p.strand(err)
+		moved = moved || err == nil
+
+		switch {
+		case p.IsClosed():
+			// Whatever the error is, there is no document to return to.
+			return moved, ErrPageClosed
+		case err == nil && next == nil:
+			return true, nil
+		case err == nil:
+			initiator = p.URL()
+			nav = next
+		case moved || nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress):
+			stranded := &StrandedError{URL: nav.URL, Err: err}
+			p.VM().ReportError(stranded)
+			p.setStranded(stranded)
 			return moved, nil
+		default:
+			return false, fmt.Errorf("navigate %s: %w", nav.URL, err)
 		}
-		if next == nil {
-			return true, nil
-		}
-		initiator = p.URL()
-		nav = next
 	}
 }
 
-// strand records that the current document wanted to go on but could not.
-func (p *Page) strand(err error) {
-	p.VM().ReportError(err)
+// StrandedError tells where the scripts of a page wanted to go and why they
+// did not get there.
+type StrandedError struct {
+	URL string
+	Err error
+}
+
+// Error implements the error interface.
+func (e *StrandedError) Error() string {
+	return fmt.Sprintf("could not go on to %s: %s", e.URL, e.Reason())
+}
+
+// Unwrap returns the underlying error for errors.Is/As support.
+func (e *StrandedError) Unwrap() error { return e.Err }
+
+// Reason returns the cause without the URLs that a failed request repeats.
+func (e *StrandedError) Reason() string {
+	var failed *url.Error
+	if errors.As(e.Err, &failed) {
+		return failed.Err.Error()
+	}
+	return e.Err.Error()
+}
+
+func (p *Page) setStranded(err *StrandedError) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.strandedBy = err
-	p.mu.Unlock()
 }
 
 // install parses d, runs its scripts if they are enabled and publishes the result as the current
@@ -85,7 +113,7 @@ func (p *Page) strand(err error) {
 func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error) {
 	doc, err := html.Parse(bytes.NewReader(d.body))
 	if err != nil {
-		return nil, fmt.Errorf("navigate parse %s: %w", d.url, err)
+		return nil, fmt.Errorf("parse: %w", err)
 	}
 	doc.SetQueryEngine(css.NewEngine())
 
@@ -165,29 +193,20 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (
 	headers := siteHeaders(scriptURL, d.url)
 	fetcher := p.scriptFetcher(d.private)
 
-	p.mu.Lock()
-	interceptor := p.requestInterceptor
-	p.mu.Unlock()
-	if interceptor != nil {
-		result, err := p.interceptScript(ctx, interceptor, scriptURL)
-		if err != nil {
-			return "", fmt.Errorf("script %s: intercept: %w", scriptURL, err)
+	result, err := p.interceptScript(ctx, scriptURL)
+	if err != nil {
+		return "", fmt.Errorf("script %s: %w", scriptURL, err)
+	}
+	switch result.Action {
+	case InterceptFulfill:
+		return string(result.ResponseBody), nil
+	case InterceptContinue:
+		if result.URL != "" {
+			scriptURL = result.URL
+			fetcher = p.fetcher // chosen by the caller, not by the page
 		}
-		if result != nil {
-			switch result.Action {
-			case InterceptFail:
-				return "", fmt.Errorf("script %s: blocked by client", scriptURL)
-			case InterceptFulfill:
-				return string(result.ResponseBody), nil
-			case InterceptContinue:
-				if result.URL != "" {
-					scriptURL = result.URL
-					fetcher = p.fetcher // chosen by the caller, not by the page
-				}
-				for k, v := range result.Headers {
-					headers[k] = v
-				}
-			}
+		for k, v := range result.Headers {
+			headers[k] = v
 		}
 	}
 	return fetcher.FetchScript(ctx, scriptURL, headers)
@@ -205,13 +224,13 @@ func (p *Page) scriptFetcher(private bool) *network.Fetcher {
 
 // interceptScript asks the interceptor about a script. Scripts are fetched in
 // parallel, but an interceptor only ever has to handle one request at a time.
-func (p *Page) interceptScript(ctx context.Context, interceptor RequestInterceptor, scriptURL string) (*InterceptResult, error) {
+func (p *Page) interceptScript(ctx context.Context, scriptURL string) (*InterceptResult, error) {
 	p.scriptInterceptMu.Lock()
 	defer p.scriptInterceptMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return interceptor(ctx, InterceptedRequest{
+	return p.intercept(ctx, InterceptedRequest{
 		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
 		URL:       scriptURL,
 		Method:    http.MethodGet,

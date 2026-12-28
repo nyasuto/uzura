@@ -192,7 +192,7 @@ func (ps *PageSession) navigate(ctx context.Context, h *heldPage, url string) er
 func (ps *PageSession) Act(h *heldPage, action func(*page.Page) error) error {
 	doc := h.Document()
 	err := action(h.page)
-	if h.Document() != doc { // also possible with an error, if scripts went on from there
+	if h.Document() != doc {
 		ps.mu.Lock()
 		h.key.url = h.URL()
 		h.nodes = nil
