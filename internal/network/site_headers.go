@@ -51,6 +51,9 @@ func updateSiteHeaders(next, prev *http.Request) {
 		}
 		next.Header.Set("Origin", o)
 	}
+	if next.Method == http.MethodGet || next.Method == http.MethodHead {
+		next.Header.Del("Origin") // only the POST before the redirect had one
+	}
 }
 
 // moreDistant combines the relations of two steps: a request that has left its

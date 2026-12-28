@@ -14,6 +14,8 @@ func TestCompare(t *testing.T) {
 		{"https://A.test/", "https://a.test:443/", SameOrigin},
 		{"http://a.test:80/", "http://a.test/", SameOrigin},
 		{"https://www.example.co.uk/", "https://api.example.co.uk:8443/", SameSite},
+		{"https://日本語.jp/", "https://xn--wgv71a119e.jp/", SameOrigin},
+		{"https://one.公司.cn/", "https://two.公司.cn/", CrossSite},
 		{"http://127.0.0.1:1/", "http://127.0.0.1:2/", SameSite},
 		{"http://[::1]:1/", "http://[::1]:2/", SameSite},
 		{"http://127.0.0.1/", "http://10.0.0.1/", CrossSite},
@@ -40,6 +42,7 @@ func TestCompare(t *testing.T) {
 func TestOf(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://U:p@A.test:443/x?y#z": "https://a.test",
+		"http://[::1]:80/":             "http://[::1]",
 		"http://a.test:8080/":          "http://a.test:8080",
 		"about:blank":                  "null",
 	} {

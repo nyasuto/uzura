@@ -46,6 +46,8 @@ func TestUpdateSiteHeaders(t *testing.T) {
 		{"there and back", page, []string{"https://a.test/1", "https://b.test/2", "https://a.test/3"}, "cross-site", "https://a.test/", "null"},
 		{"within the site", "https://a.example.com/", []string{"https://a.example.com/1", "https://www.example.com/2"},
 			"same-site", "https://a.example.com/", "https://a.example.com"},
+		{"out of the site", "https://a.example.com/", []string{"https://a.example.com/1", "https://www.example.com/2", "https://b.test/3"},
+			"cross-site", "https://a.example.com/", "null"},
 		{"opened by the caller", "", []string{"https://a.test/1?token=SECRET", "https://b.test/2"}, "none", "", ""},
 	}
 	for _, tt := range tests {
@@ -76,6 +78,24 @@ func TestUpdateSiteHeaders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Logins and payments end with a GET that comes back from another site.
+func TestRedirectToGetHasNoOrigin(t *testing.T) {
+	var got http.Header
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/done", http.StatusSeeOther) })
+	mux.HandleFunc("/done", func(_ http.ResponseWriter, r *http.Request) { got = r.Header })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	resp, err := NewFetcher(nil).PostContext(context.Background(), srv.URL+"/login", nil, http.Header{"Origin": {srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if o, ok := got["Origin"]; ok {
+		t.Errorf("Origin = %q", o)
 	}
 }
 

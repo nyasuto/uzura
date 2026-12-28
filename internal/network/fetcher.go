@@ -50,9 +50,8 @@ type FetcherOptions struct {
 	// CookieJar provides an external cookie jar. When set, EnableCookies is
 	// ignored and this jar is used directly.
 	CookieJar CookieJar
-	// IsPrivate replaces the rules for which addresses count as private, both
-	// as a target that public pages must not reach on their own and as the
-	// home of a page that may. It is meant for tests, see mayNotReach.
+	// IsPrivate replaces the rule for which addresses count as private, see
+	// Fetcher.isPrivate. It is meant for tests.
 	IsPrivate func(netip.AddrPort) bool
 }
 
@@ -62,8 +61,9 @@ type Fetcher struct {
 	userAgent  string
 	obeyRobots bool
 	robots     robotsCache
-	isPrivate  func(netip.AddrPort) bool  // nil for the default rules
 	ownAddrs   func() ([]net.Addr, error) // the addresses of this machine
+
+	isPrivateOverride func(netip.AddrPort) bool // see FetcherOptions.IsPrivate
 
 	publicOnce sync.Once
 	public     *Fetcher // see PublicOnly
@@ -163,8 +163,9 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		userAgent:  ua,
 		obeyRobots: obeyRobots,
 		robots:     robotsCache{rules: make(map[string]*robotsRules)},
-		isPrivate:  isPrivate,
 		ownAddrs:   net.InterfaceAddrs,
+
+		isPrivateOverride: isPrivate,
 	}
 }
 
