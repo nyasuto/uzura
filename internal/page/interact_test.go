@@ -184,7 +184,8 @@ func TestCrossSiteFormIsLabeled(t *testing.T) {
 		}
 	}))
 	defer target.Close()
-	srv := serveHTML(map[string]string{"/": `<form method="post" action="` + target.URL + `/buy"></form><script>document.forms[0].submit()</script>`})
+	other := strings.Replace(target.URL, "127.0.0.1", "localhost", 1) // another port alone is the same site
+	srv := serveHTML(map[string]string{"/": `<form method="post" action="` + other + `/buy"></form><script>document.forms[0].submit()</script>`})
 	defer srv.Close()
 
 	open(t, srv.URL+"/?secret=1")

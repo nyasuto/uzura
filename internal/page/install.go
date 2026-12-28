@@ -15,6 +15,7 @@ import (
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
+	"github.com/nyasuto/uzura/internal/origin"
 )
 
 const (
@@ -66,7 +67,7 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 		case err == nil:
 			initiator = p.URL()
 			nav = next
-		case moved || nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress):
+		case moved || !nav.ByCaller && errors.Is(err, uzerr.ErrPrivateAddress):
 			stranded := &StrandedError{URL: nav.URL, Err: err}
 			p.VM().ReportError(stranded)
 			p.setStranded(stranded)
@@ -148,11 +149,12 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
 	p.strandedBy = nil
+	pageCtx := p.ctx
 	p.mu.Unlock()
 
 	// Fire background resource hint requests to mimic browser behavior.
 	if !d.mocked {
-		go p.sendResourceHintsBg(d.url, resourceURLs)
+		go p.sendResourceHints(pageCtx, d, resourceURLs)
 	}
 	return next, nil
 }
@@ -190,8 +192,8 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 // fetchScript downloads an external script. A request interceptor can block,
 // redirect or replace it, like any other request.
 func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (string, error) {
-	headers := siteHeaders(scriptURL, d.url)
-	fetcher := p.scriptFetcher(d.private)
+	headers := network.SiteHeaders(scriptURL, d.url)
+	fetcher := p.pageFetcher(d.private)
 
 	result, err := p.interceptScript(ctx, scriptURL)
 	if err != nil {
@@ -201,7 +203,7 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (
 	case InterceptFulfill:
 		return string(result.ResponseBody), nil
 	case InterceptContinue:
-		if result.URL != "" {
+		if result.URL != "" && result.URL != scriptURL {
 			scriptURL = result.URL
 			fetcher = p.fetcher // chosen by the caller, not by the page
 		}
@@ -212,10 +214,11 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (
 	return fetcher.FetchScript(ctx, scriptURL, headers)
 }
 
-// scriptFetcher returns the fetcher for what the scripts of a page request.
-// They cannot use the browser to get at the machine or the network it runs on,
-// unless their page comes from there too, as with a local development server.
-func (p *Page) scriptFetcher(private bool) *network.Fetcher {
+// pageFetcher returns the fetcher for what a page requests on its own: with
+// its scripts, or as a resource hint. It cannot use the browser to get at the
+// machine or the network it runs on, unless the page comes from there too, as
+// with a local development server.
+func (p *Page) pageFetcher(private bool) *network.Fetcher {
 	if private {
 		return p.fetcher
 	}
@@ -245,7 +248,7 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 	if initiator == "" {
 		return nil
 	}
-	h := siteHeaders(nav.URL, initiator)
+	h := network.SiteHeaders(nav.URL, initiator)
 	if nav.Method == http.MethodPost {
 		h.Set("Origin", originOf(initiator))
 		h.Set("Content-Type", nav.ContentType)
@@ -257,11 +260,10 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 // response came from a private address.
 func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (resp *http.Response, private bool, err error) {
 	fetcher := p.fetcher
-	// Without page scripts, or if an interceptor chose the target, it is the
-	// caller who wants to go there.
-	if nav.ByScript && p.enableScripts && target == nav.URL {
+	// If an interceptor chose the target, it is the caller who wants to go there.
+	if !nav.ByCaller && target == nav.URL {
 		p.mu.Lock()
-		fetcher = p.scriptFetcher(p.private)
+		fetcher = p.pageFetcher(p.private)
 		p.mu.Unlock()
 	}
 	ctx, fromPrivate := fetcher.TraceServer(ctx)
@@ -273,29 +275,12 @@ func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, head
 	return resp, fromPrivate(), err
 }
 
-// siteHeaders describes a request made by the page at from. Servers use these
-// to reject forged cross-site requests, so they must be truthful.
-func siteHeaders(target, from string) http.Header {
-	h := make(http.Header)
-	if originOf(target) == originOf(from) {
-		h.Set("Sec-Fetch-Site", "same-origin")
-		if u, err := url.Parse(from); err == nil {
-			u.Fragment, u.User = "", nil
-			h.Set("Referer", u.String())
-		}
-		return h
-	}
-	h.Set("Sec-Fetch-Site", "cross-site")
-	h.Set("Referer", originOf(from)+"/")
-	return h
-}
-
 func originOf(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "null"
 	}
-	return js.Origin(u)
+	return origin.Of(u)
 }
 
 func isHTML(mimeType string) bool {

@@ -138,7 +138,8 @@ script が内容を作るページなど、既定で足りないときは `js: t
 
 - `js: true` のページと既定のページは、同じ URL でも別に保持します。`url` で続けるときは同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
-- インターネット上のページの script は、LAN や `localhost` 宛ての通信ができません（外部 script の読み込みと、script によるページ移動）。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するときは止めません。開いたページ自体が LAN や `localhost` にある場合も、手元の開発サーバーを見られるように止めません。
+- インターネット上のページは、LAN や `localhost` 宛ての通信ができません（外部 script の読み込み、script によるページ移動、favicon と CSS の先読み）。この機械のインターフェースに付いた公開アドレスにも届きません。ルーターやクラウドの NAT の外側にある公開アドレスと、近くの機器に付いた公開 IPv6 アドレスは対象外です。
+- 次の移動は止めません。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するとき（その script が呼んだページ側の関数の移動も、区別できないので含みます）。開いたページ自体が LAN、`localhost`、この機械にある場合も、手元の開発サーバーを見られるように止めません。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
 
 ### CLI

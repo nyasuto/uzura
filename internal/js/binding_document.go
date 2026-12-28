@@ -42,6 +42,7 @@ type docBinder struct {
 	clicking   map[*dom.Element]bool // elements whose click is being handled
 	readyState string
 	edited     map[*dom.Element]*controlEdits
+	patterns   patternChecker
 	boxes      *boxes         // nil without WithBoxes
 	invalid    []InvalidField // what kept the last form from being submitted
 }

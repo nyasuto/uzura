@@ -19,7 +19,7 @@ import (
 // fails, the page stays at the last document that did load, and StrandedBy
 // tells why; the error is only about the document at url.
 func (p *Page) Navigate(ctx context.Context, url string) error {
-	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
+	_, err := p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url, ByCaller: true}, "")
 	return err
 }
 

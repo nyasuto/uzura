@@ -35,11 +35,10 @@ func (f *Fetcher) FetchFavicon(ctx context.Context, pageURL string) {
 	}
 	req.Header.Set("User-Agent", f.userAgent)
 	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-	req.Header.Set("Referer", pageURL)
+	setHeaders(req, SiteHeaders(faviconURL, pageURL))
 	req.Header.Set("Connection", "keep-alive")
 	req.Header.Set("Sec-Fetch-Dest", "image")
 	req.Header.Set("Sec-Fetch-Mode", "no-cors")
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
 
 	resp, err := f.client.Do(req)
 	if err != nil {
@@ -81,11 +80,10 @@ func (f *Fetcher) FetchResourceHints(ctx context.Context, pageURL string, resour
 			continue
 		}
 		req.Header.Set("User-Agent", f.userAgent)
-		req.Header.Set("Referer", pageURL)
+		setHeaders(req, SiteHeaders(resolved, pageURL))
 		req.Header.Set("Connection", "keep-alive")
 		req.Header.Set("Sec-Fetch-Dest", "style")
 		req.Header.Set("Sec-Fetch-Mode", "no-cors")
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
 
 		resp, err := f.client.Do(req)
 		cancel()

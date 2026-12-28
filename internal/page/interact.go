@@ -60,6 +60,10 @@ func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*j
 		}
 		// Taken in any case: a failed action must not navigate later.
 		nav = vm.TakeNavigation()
+		if nav != nil && !p.enableScripts {
+			// Only code of the caller runs here, so even a timer is theirs.
+			nav.ByCaller = true
+		}
 		if ctx.Err() != nil {
 			// Neither may the timers of an action that was cut off.
 			vm.DropTimers(number)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidationOnSubmit(t *testing.T) {
@@ -81,6 +82,151 @@ func TestValidationOnSubmit(t *testing.T) {
 	}
 }
 
+// Values that a page allows must pass, or its form cannot be sent at all.
+func TestValueRestrictions(t *testing.T) {
+	const alone = " plus a multiple of "
+	tests := []struct {
+		attrs, value string
+		want         string // part of the message, "" = valid
+	}{
+		{`type="url"`, "https://example.com/100%", ""},
+		{`type="url"`, "https://example.com/日本語 a?q=[1]#%", ""},
+		{`type="url"`, "https://例え.jp", ""},
+		{`type="url"`, "HTTPS://user:pw@example.com:8080", ""},
+		{`type="url"`, "https://user:100%@example.com/", ""},
+		{`type="url"`, "http:example.com", ""},
+		{`type="url"`, "mailto:taro@example.com", ""},
+		{`type="url"`, "https://", "Please enter a URL."},
+		{`type="url"`, "https:///?q", "Please enter a URL."},
+		{`type="url"`, "https://exa mple.com/", "Please enter a URL."},
+		{`type="url"`, "https://example.com:port/", "Please enter a URL."},
+		{`type="url"`, "//example.com/", "Please enter a URL."},
+
+		{`pattern="\S+\s\S+"`, "山田　太郎", ""},
+		{`pattern="\p{Script=Hiragana}+"`, "やまだ", ""},
+		{`pattern="\p{Script=Hiragana}+"`, "ヤマダ", "requested format"},
+		{`pattern="\p{sc=Han}+"`, "山田", ""},
+		{`pattern="[\u{3041}-\u{3096}]+"`, "やまだ", ""},
+		{`pattern="[\u3041-\u3096]+"`, "ヤマダ", "requested format"},
+		{`pattern="."`, "😀", ""},
+		{`pattern="\d+"`, "１２", "requested format"},
+		{`pattern="a|b"`, "ab", "requested format"},
+		{`pattern="[\w.+-]+@example"`, "a", ""}, // browsers ignore this one
+		{`pattern="[\w.+\-]+@example"`, "a", "requested format"},
+
+		{`type="time"`, "13:30", ""},
+		{`type="time" step="1"`, "13:30:15", ""},
+		{`type="time" step="0.001"`, "13:30:15.125", ""},
+		{`type="time" step="any"`, "13:30:15.1234", "such as 13:30"},
+		{`type="time"`, "9:30", "such as 13:30"},
+		{`type="time"`, "24:00", "such as 13:30"},
+		{`type="time" step="1" max="13:30"`, "13:30:00", ""},
+		{`type="time" step="1" max="13:30"`, "13:30:01", "Value must be 13:30 or earlier."},
+		{`type="time" step="900"`, "10:15", ""},
+		{`type="time" step="900"`, "10:07", "00:00" + alone + "900 seconds"},
+		{`type="time"`, "13:30:15", "00:00" + alone + "60 seconds"},
+		{`type="time" min="22:00" max="06:00"`, "23:00", ""},
+		{`type="time" min="22:00" max="06:00"`, "05:00", ""},
+		{`type="time" min="22:00" max="06:00"`, "12:00", "Value must be 22:00 or later, or 06:00 or earlier."},
+
+		{`type="date" min="2026-01-05" step="7"`, "2026-01-12", ""},
+		{`type="date" min="2026-01-05" step="7"`, "2026-01-06", "2026-01-05" + alone + "7 days"},
+		{`type="date" min="2026-02-01" max="2026-01-01"`, "2026-01-15", "2026-02-01 or later"},
+		{`type="date" step="7"`, "1970-01-08", ""},
+		{`type="date"`, "2026-02-29", "such as 2026-01-31"},
+		{`type="date" min="soon"`, "2026-01-31", ""},
+		{`type="month" step="3" min="2025-11"`, "2026-02", ""},
+		{`type="month" step="3" min="2025-11"`, "2026-01", "3 months"},
+		{`type="month" step="3"`, "1970-04", ""},
+		{`type="month"`, "2026-13", "such as 2026-01"},
+		{`type="week"`, "2026-W53", ""},
+		{`type="week"`, "2025-W53", "such as 2026-W05"}, // 2025 has 52 weeks
+		{`type="week" step="2"`, "1970-W03", ""},
+		{`type="week" min="2026-W52" step="2"`, "2027-W01", ""},
+		{`type="week" min="2026-W52" step="2"`, "2027-W02", "2 weeks"},
+		{`type="datetime-local"`, "2026-01-31T13:30", ""},
+		{`type="datetime-local"`, "2026-01-31 13:30", ""},
+		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-01-31T13:30:00", ""},
+		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-01-30T15:00", ""},
+		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-02-01T01:00", "or earlier"},
+		{`type="datetime-local"`, "2026-01-31T13:30:15", "60 seconds"},
+		{`type="datetime-local" step="3600"`, "2026-01-31T13:30", "1970-01-01T00:00" + alone + "3600 seconds"},
+		{`type="datetime-local"`, "2026-01-31", "such as 2026-01-31T13:30"},
+
+		{`type="number" min="10" max="10"`, "10", ""},
+		{`type="number" value="3" step="5"`, "8", ""},
+		{`type="number" step="0"`, "2", ""},
+		{`type="number" min="10" max="1"`, "5", "Value must be 10 or more."},
+		{`type="number" min="-1e2" step="1e1"`, "-90", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.attrs+" "+tt.value, func(t *testing.T) {
+			vm, doc, _ := newTestPage(t, `<input id="f" `+tt.attrs+`>`)
+			if err := vm.Fill(context.Background(), mustFind(t, doc, "#f"), tt.value); err != nil {
+				t.Fatal(err)
+			}
+			got, err := vm.Eval(`document.getElementById("f").validationMessage`)
+			if err != nil || (got == "") != (tt.want == "") || !strings.Contains(got.(string), tt.want) {
+				t.Errorf("message = %q (%v), want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A page must not be able to keep us busy with its patterns.
+func TestPatternsAreLimited(t *testing.T) {
+	emails := func(pattern, value string, n int) string {
+		return `<input type="email" multiple pattern="` + pattern + `" value="` + strings.Repeat(value+"@b,", n) + `x@y">`
+	}
+	for name, fields := range map[string]string{
+		"slow to match":    strings.Repeat(emails("(a+)+b", strings.Repeat("a", 60), 10), 10),
+		"slow to compile":  `<input value="x" pattern="` + strings.Repeat("(a?", 6000) + strings.Repeat(")*", 6000) + `">`,
+		"many values":      emails(".*", "a", 100000),
+		"not valid, often": strings.Repeat(emails(strings.Repeat("[a]", 333)+"(", "a", 1000), 100),
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm, doc, _ := newTestPage(t, `<form action="/done">`+fields+`<button id="x">go</button></form>`)
+			start := time.Now()
+			if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil || vm.TakeNavigation() == nil {
+				t.Errorf("not submitted: %v", err)
+			}
+			if d := time.Since(start); d > 2*patternBudget {
+				t.Errorf("took %s", d)
+			}
+		})
+	}
+}
+
+// The verdicts are those of new RegExp(pattern, "v").
+func TestPatternSyntax(t *testing.T) {
+	for _, valid := range []string{
+		``, `\d{3}-\d{4}`, `[a-z.\-]+`, `[\-a]`, `[\w.\-]+@x`, `(?=.*\d)(?<!a)(?<year>\d+)\k<year>`, `a{2,}|b{1}?`, `[^^]`,
+		`[\p{L}ー\u3041-\u{3096}]`, `(a)\1/`, `\2(?<x>a)(b)`, `\0a`, `[]`, `[^\]\[]`, `[\..]`, `a-b\/\.`, `[\b\@]`,
+	} {
+		if !isPatternSyntax(valid) {
+			t.Errorf("%s is valid", valid)
+		}
+	}
+	for _, invalid := range []string{
+		`\d{3}\-\d{4}`, `[a-z.-]`, `[-a]`, `[^-a]`, `[\w-z]`, `[0-9()]`, `[a|b]`, `[a/b]`, `[{]`, `[a&&b]`, `[..]`, `[\...]`, `\_`, `\@`,
+		`\1`, `(a)\2`, `(?:a)\1`, `(a)\99999999999999999999`, `\01`, `(?i)a`, `\A`, `\h`, `a)(b`, `(a`, `a]`, `}`, `a{`, `a{,5}`, `[`, `\`, `\u{}`, `\p{`,
+	} {
+		if isPatternSyntax(invalid) {
+			t.Errorf("%s is not valid", invalid)
+		}
+	}
+}
+
+func TestDateTimeIsSentWithT(t *testing.T) {
+	vm, doc, _ := newTestPage(t, `<form action="/done"><input type="datetime-local" name="d" value="2026-01-31 13:30"><button id="x">go</button></form>`)
+	if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil {
+		t.Fatal(err)
+	}
+	if nav := vm.TakeNavigation(); nav == nil || !strings.HasSuffix(nav.URL, "/done?d=2026-01-31T13%3A30") {
+		t.Errorf("navigation = %+v", nav)
+	}
+}
+
 func TestValidationIsSkipped(t *testing.T) {
 	for name, body := range map[string]string{
 		"novalidate":     `<form action="/a" novalidate><input required><button id="x">go</button></form>`,
@@ -120,6 +266,8 @@ func TestValidationAPI(t *testing.T) {
 	tests := []struct {
 		name, script, want string
 	}{
+		{"outside of a range over midnight", `a.setAttribute("type", "time"); a.setAttribute("min", "22:00"); a.setAttribute("max", "06:00"); a.value = "12:00";
+			a.validity.rangeUnderflow + "," + a.validity.rangeOverflow`, "true,true"},
 		{"validity", `a.validity.valueMissing + "," + a.validity.valid + "," + a.validity.tooLong`, "true,false,false"},
 		{"message", `a.validationMessage`, "Please fill out this field."},
 		{"set value", `a.value = "x"; a.validity.valid + a.validationMessage`, "true"},
@@ -128,6 +276,7 @@ func TestValidationAPI(t *testing.T) {
 		{"custom message", `a.value = "x"; a.setCustomValidity("taken"); a.validity.customError + "," + a.validationMessage + "," + a.checkValidity()`, "true,taken,false"},
 		{"custom message cleared", `a.value = "x"; a.setCustomValidity("taken"); a.setCustomValidity(""); String(a.checkValidity())`, "true"},
 		{"willValidate", `a.willValidate + "," + document.getElementById("h").willValidate`, "true,false"},
+		{"short value from a script", `a.setAttribute("minlength", "8"); a.value = "x"; String(a.validity.valid)`, "true"},
 		{"noValidate", `f.noValidate = true; f.noValidate + "," + f.hasAttribute("novalidate")`, "true,true"},
 	}
 	for _, tt := range tests {
