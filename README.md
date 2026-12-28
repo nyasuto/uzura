@@ -82,6 +82,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 ページ内の script（インラインと `src`）は読み込み時に自動で実行します。クリックや送信、`location` の変更で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。
 
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
+- ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
 - POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、入力値の検証（`required` など）、CSP。
 - CDP 経由では script の自動実行だけに対応し、クリックによる移動は起きません。
@@ -112,13 +113,18 @@ uzura wpt path/to/test.html
 ```javascript
 const puppeteer = require('puppeteer-core');
 const browser = await puppeteer.connect({
-  browserWSEndpoint: 'ws://localhost:9222/devtools/browser'
+  browserWSEndpoint: 'ws://localhost:9222/devtools/page/default'
 });
 const page = await browser.newPage();
 await page.goto('https://example.com');
 const title = await page.title();
 console.log(title);
 ```
+
+CDP サーバーには認証がないため、既定では自分のマシン（`127.0.0.1`）からの接続だけを受け付けます。コンテナの外など、別のマシンから使うときは `uzura serve --host 0.0.0.0` で待ち受けを広げ、接続元はファイアウォールなどで制限してください。
+
+- Web ページからの接続（`Origin` が別サイトのもの）は拒否します。
+- ホスト名で接続できるのは `localhost` と `--host` に指定した名前だけです。それ以外は IP アドレスで接続してください。
 
 ## 開発
 

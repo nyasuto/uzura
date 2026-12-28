@@ -12,6 +12,9 @@ import (
 	"github.com/coder/websocket"
 )
 
+// defaultAddr is reachable only from this machine.
+const defaultAddr = "127.0.0.1:9222"
+
 // Server is a CDP WebSocket server.
 type Server struct {
 	mu              sync.RWMutex
@@ -34,7 +37,9 @@ type Server struct {
 // ServerOption configures a Server.
 type ServerOption func(*Server)
 
-// WithAddr sets the listen address (default ":9222").
+// WithAddr sets the listen address (default "127.0.0.1:9222").
+// The server has no authentication: anyone who can reach the address can
+// control the browser.
 func WithAddr(addr string) ServerOption {
 	return func(s *Server) { s.addr = addr }
 }
@@ -55,7 +60,7 @@ func NewServer(opts ...ServerOption) *Server {
 		handlers:        make(map[string]Handler),
 		sessionHandlers: make(map[string]SessionHandler),
 		scopes:          make(map[string]*handlerScope),
-		addr:            ":9222",
+		addr:            defaultAddr,
 		browserVersion:  "Uzura/dev",
 		protocolVersion: "1.3",
 		userAgent:       "Uzura",
@@ -98,7 +103,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.listener = ln
 	s.webSocketURL = fmt.Sprintf("ws://%s/devtools/page/default", ln.Addr().String())
 
-	s.srv = &http.Server{Handler: mux}
+	s.srv = &http.Server{Handler: s.checkHost(mux)}
 	go func() {
 		_ = s.srv.Serve(ln)
 	}()
@@ -122,9 +127,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true,
-	})
+	// With no options, Accept refuses a request whose Origin is another site.
+	// Puppeteer, Playwright and chromedp send no Origin and are let through.
+	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
