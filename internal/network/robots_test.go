@@ -60,6 +60,7 @@ func TestObeyRobots(t *testing.T) {
 	for name, err := range map[string]error{
 		"page":        get(f, "/secret"),
 		"redirect":    get(f, "/moved"),
+		"error text":  get(f, "/secret?EOF"), // is no broken connection
 		"public only": get(f.PublicOnly(), "/secret"),
 		"post": func() error {
 			resp, err := f.PostContext(ctx, srv.URL+"/secret", []byte("a=b"), nil)
@@ -116,6 +117,7 @@ func TestRobotsAnswers(t *testing.T) {
 		{"forbidden", status(http.StatusForbidden), allowed},
 		{"failing", status(http.StatusInternalServerError), unknown},
 		{"overloaded", status(http.StatusServiceUnavailable), unknown},
+		{"no answer", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, unknown},
 		{"cut off", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Length", "1000")
 			disallowSecret(w, r)
@@ -149,6 +151,39 @@ func TestRobotsAnswers(t *testing.T) {
 				t.Errorf("page requested: %v", got)
 			}
 		})
+	}
+}
+
+// The scripts of a page ask a failing server once, not one after the other.
+func TestRobotsFailureIsKept(t *testing.T) {
+	srv, asked := robotsServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true})
+	for range 3 {
+		if _, err := f.Fetch(srv.URL + "/public"); err == nil || !strings.Contains(err.Error(), "robots.txt first: HTTP 503") { //nolint:bodyclose // fails
+			t.Errorf("err = %v", err)
+		}
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("robots.txt requested %d times, want 1", n)
+	}
+}
+
+// The name that is sent is the one that the rules are chosen by.
+func TestRobotsUserAgent(t *testing.T) {
+	var asked atomic.Value
+	srv, _ := robotsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.UserAgent())
+		io.WriteString(w, "User-agent: TestBot\nDisallow: /public\n")
+	})
+	const agent = "TestBot/1.0"
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true, UserAgent: agent})
+	if _, err := f.Fetch(srv.URL + "/public"); !errors.Is(err, uzerr.ErrRobotsDisallowed) { //nolint:bodyclose // fails
+		t.Errorf("err = %v, want ErrRobotsDisallowed", err)
+	}
+	if got := asked.Load(); got != agent {
+		t.Errorf("robots.txt requested by %q, want %q", got, agent)
 	}
 }
 

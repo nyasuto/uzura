@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func parseRobots(text string) robotsRules {
 			// An empty pattern matches nothing.
 			if len(groups) > 0 && value != "" {
 				g := &groups[len(groups)-1]
-				g.rules = append(g.rules, robotsRule{key == "allow", normalizePath(value)})
+				g.rules = append(g.rules, robotsRule{key == "allow", normalizePath(value, true)})
 			}
 		}
 	}
@@ -58,22 +59,18 @@ func parseRobots(text string) robotsRules {
 // allow reports whether userAgent may request u. The longest matching pattern
 // decides, and an allow rule wins over a disallow rule of the same length.
 func (r robotsRules) allow(userAgent string, u *url.URL) bool {
-	target := u.EscapedPath()
-	switch target {
-	case "":
-		target = "/"
-	case "/robots.txt":
+	target := &url.URL{Path: "/" + strings.TrimPrefix(normalizePath(u.EscapedPath(), false), "/")}
+	path := target.ResolveReference(target).Path // without . and .., as the server sees it
+	if path == "/robots.txt" {
 		return true
 	}
 	if u.RawQuery != "" {
-		target += "?" + u.RawQuery
+		path += "?" + normalizePath(u.RawQuery, false)
 	}
-	// In a URL, unlike in a pattern, these two have no special meaning.
-	target = strings.NewReplacer("*", "%2A", "$", "%24").Replace(normalizePath(target))
 
 	allowed, longest := true, -1
 	for _, rule := range r.rulesOf(userAgent) {
-		if n := len(rule.pattern); (n > longest || n == longest && rule.allow) && matchRobots(rule.pattern, target) {
+		if n := len(rule.pattern); (n > longest || n == longest && rule.allow) && matchRobots(rule.pattern, path) {
 			allowed, longest = rule.allow, n
 		}
 	}
@@ -87,14 +84,12 @@ func (r robotsRules) rulesOf(userAgent string) []robotsRule {
 	var own, other []robotsRule
 	named := false
 	for _, g := range r {
-		for _, agent := range g.agents {
-			switch {
-			case name != "" && strings.EqualFold(agent, name):
-				named = true
-				own = append(own, g.rules...)
-			case agent == "*":
-				other = append(other, g.rules...)
-			}
+		// Each group counts once, even if it repeats an agent 10,000 times.
+		if name != "" && slices.ContainsFunc(g.agents, func(agent string) bool { return strings.EqualFold(agent, name) }) {
+			named = true
+			own = append(own, g.rules...)
+		} else if slices.Contains(g.agents, "*") {
+			other = append(other, g.rules...)
 		}
 	}
 	if named {
@@ -129,10 +124,10 @@ func matchRobots(pattern, target string) bool {
 }
 
 // productToken returns the name that userAgent starts with, for example Bot for
-// "Bot/1.0 (+https://example.com)". Only letters, _ and - can be part of it.
+// "Bot/1.0 (+https://example.com)". RFC 9309 has no digits in names, but bots do.
 func productToken(userAgent string) string {
 	end := strings.IndexFunc(userAgent, func(c rune) bool {
-		return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' && c != '-'
+		return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-'
 	})
 	if end < 0 {
 		return userAgent
@@ -140,25 +135,22 @@ func productToken(userAgent string) string {
 	return userAgent[:end]
 }
 
-// normalizePath makes the ways to write the same path equal, by decoding the
-// percent-encoding of all but the reserved characters. Those differ from their
-// encoded forms: %2F is not a separator, and %2A in a pattern is no wildcard.
-func normalizePath(s string) string {
-	const reserved = "%:/?#[]@!$&'()*+,;="
+// normalizePath makes all ways to write a path or query equal, by decoding its
+// percent-encoding. Only the characters that are special in a pattern are always
+// encoded, unless they have that special meaning: any * and a final $ in a
+// pattern. So both a$b and a%24b become a%24b.
+func normalizePath(s string, pattern bool) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		if s[i] != '%' {
-			b.WriteByte(s[i])
-			continue
-		}
-		c := byte('%') // a stray % stands for itself
-		if i+2 < len(s) {
+		c := s[i]
+		special := pattern && (c == '*' || c == '$' && i == len(s)-1)
+		if c == '%' && i+2 < len(s) { // any other % stands for itself
 			if decoded, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
 				c = decoded[0]
 				i += 2
 			}
 		}
-		if strings.IndexByte(reserved, c) >= 0 {
+		if !special && (c == '%' || c == '*' || c == '$') {
 			fmt.Fprintf(&b, "%%%02X", c)
 		} else {
 			b.WriteByte(c)

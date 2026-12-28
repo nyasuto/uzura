@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,7 +30,14 @@ type robotsSite struct {
 	lock    chan struct{}
 	fetched bool
 	rules   robotsRules
+	failed  error // a robotsStatusError, see fetchRules
 }
+
+// robotsStatusError is the status of a robots.txt that the server failed to
+// serve.
+type robotsStatusError int
+
+func (e robotsStatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
 
 func newRobotsTransport(next http.RoundTripper, timeout time.Duration) *robotsTransport {
 	return &robotsTransport{
@@ -63,9 +71,10 @@ func (t *robotsTransport) check(req *http.Request) error {
 	return nil
 }
 
-// rulesFor returns the rules of origin. They are fetched once, and requests to
-// the same origin wait for that. A failure is not kept: the next request tries
-// again.
+// rulesFor returns the rules of origin. The server is asked until it answers,
+// and requests to the same origin wait for that. An answer is kept even if it is
+// a failure, so that the scripts of a page do not ask an overloaded server one
+// after the other. If there is no answer, the next request tries again.
 func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string) (robotsRules, error) {
 	t.mu.Lock()
 	site := t.sites[origin]
@@ -84,11 +93,14 @@ func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string
 	if !site.fetched {
 		rules, err := t.fetchRules(ctx, origin+"/robots.txt", userAgent)
 		if err != nil {
-			return nil, fmt.Errorf("reading robots.txt first: %w", err)
+			err = fmt.Errorf("reading robots.txt first: %w", err)
 		}
-		site.rules, site.fetched = rules, true
+		if status := robotsStatusError(0); err != nil && !errors.As(err, &status) {
+			return nil, err
+		}
+		site.rules, site.failed, site.fetched = rules, err, true
 	}
-	return site.rules, nil
+	return site.rules, site.failed
 }
 
 // fetchRules returns an error if the server fails or cannot be reached: what it
@@ -109,7 +121,7 @@ func (t *robotsTransport) fetchRules(ctx context.Context, robotsURL, userAgent s
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return nil, nil
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, robotsStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRobotsSize))
 	if err != nil {

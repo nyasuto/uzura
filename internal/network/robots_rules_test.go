@@ -2,6 +2,7 @@ package network
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,7 @@ func TestRobotsRules(t *testing.T) {
 		{"other agent", "User-agent: Other\nDisallow: /", bot, "/a", true},
 		{"default agent", "User-agent: Mozilla\nDisallow: /a", DefaultUserAgent, "/a", false},
 
+		{"agent with digits", "User-agent: 360Spider\nDisallow: /a", "360Spider/1.0", "/a", false},
 		{"agent with comment", "User-agent: TestBot\nDisallow: /a", "TestBot (+http://example.com/bot)", "/a", false},
 		{"agent with version in the file", "User-agent: TestBot/2.0\nDisallow: /a", bot, "/a", false},
 		{"agent named later", "User-agent: TestBot\nDisallow: /a", "Mozilla/5.0 (compatible; TestBot/1.0)", "/a", true},
@@ -60,7 +62,14 @@ func TestRobotsRules(t *testing.T) {
 		{"literal star", "User-agent: *\nDisallow: /a%2Ab", bot, "/a*b", false},
 		{"literal star is no wildcard", "User-agent: *\nDisallow: /a%2Ab", bot, "/axb", true},
 		{"encoded percent", "User-agent: *\nDisallow: /a%2A", bot, "/a%252A", true},
-		{"encoded slash", "User-agent: *\nDisallow: /a/b", bot, "/a%2Fb", true},
+		{"dollar in the middle", "User-agent: *\nDisallow: /*?$filter=", bot, "/x?$filter=a", false},
+		{"encoded dollar in URL", "User-agent: *\nDisallow: /a$b", bot, "/a%24b", false},
+		{"encoded reserved in URL", "User-agent: *\nDisallow: /a?b[]=http://", bot, "/a?b%5B%5D=http%3A%2F%2Fx", false},
+		{"encoded reserved in rule", "User-agent: *\nDisallow: /a?b=http%3A%2F%2Fx", bot, "/a?b=http://x", false},
+		{"parent directory", "User-agent: *\nDisallow: /secret", bot, "/a/../secret", false},
+		{"encoded parent directory", "User-agent: *\nDisallow: /secret", bot, "/a/%2e%2e/secret", false},
+		{"trailing slash", "User-agent: *\nDisallow: /a/", bot, "/a/", false},
+		{"double slash", "User-agent: *\nDisallow: //a", bot, "//a", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,5 +81,15 @@ func TestRobotsRules(t *testing.T) {
 				t.Errorf("allow(%q) = %v, want %v", tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+// The product of agents and rules would take gigabytes for a 500 KB file.
+func TestRobotsRepeatedAgent(t *testing.T) {
+	groups := parseRobots(strings.Repeat("User-agent: *\nUser-agent: TestBot\n", 1000) + strings.Repeat("Allow: /a\n", 1000))
+	for _, agent := range []string{"TestBot", "Other"} {
+		if n := len(groups.rulesOf(agent)); n != 1000 {
+			t.Errorf("%s has %d rules, want 1000", agent, n)
+		}
 	}
 }
