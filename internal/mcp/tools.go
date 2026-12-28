@@ -109,11 +109,14 @@ const jsProperty = `"js": {
 			"description": "ページ内の script と onclick などを実行する。既定の false で内容が足りないときだけ true にする。true と false は別のページとして保持するので、続きの操作でも同じ値を渡す"
 		}`
 
+// noticeDescription explains the item that openNotice adds to a result.
+const noticeDescription = "普段と違うときは、本文の前に別の項目で知らせる: status（200以外）、redirected（転送先。続きの操作には元のURLを渡す）、blocked（ボット対策に止められた）、needs js（scriptがないと内容がない）"
+
 // BrowseTool returns the tool definition for the browse tool.
 func BrowseTool() Tool {
 	return Tool{
 		Name:        "browse",
-		Description: "URLを開いてページのコンテンツを取得する",
+		Description: "URLを開いてページのコンテンツを取得する。同じURLを再び開くと、保持している内容を返し、cached に取得からの経過時間を付ける。" + noticeDescription,
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {
@@ -130,6 +133,11 @@ func BrowseTool() Tool {
 		"max_length": {
 			"type": "integer",
 			"description": "出力の最大バイト数（デフォルト: 102400≒100KB）。超過時は末尾を切り詰めて [truncated] を付与"
+		},
+		"reload": {
+			"type": "boolean",
+			"default": false,
+			"description": "保持している内容を使わず、取り直す。結果に cached と付き、最新の内容が必要なときに true にする。Cookie は残り、入力途中の値は消える"
 		},
 		` + jsProperty + `
 	},

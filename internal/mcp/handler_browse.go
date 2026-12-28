@@ -3,8 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nyasuto/uzura/internal/dom"
@@ -22,6 +22,7 @@ type BrowseParams struct {
 	Format    string `json:"format,omitempty"`
 	MaxLength int    `json:"max_length,omitempty"`
 	JS        bool   `json:"js,omitempty"`
+	Reload    bool   `json:"reload,omitempty"`
 }
 
 // RegisterBrowseTool registers the browse tool with its handler on the server.
@@ -47,17 +48,13 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	defer cancel()
 
 	key := pageKey{url: params.URL, js: params.JS}
-	p, err := session.GetOrNavigate(ctx, key)
+	cached := !params.Reload && session.GetCached(key) != nil
+	open := session.GetOrNavigate
+	if params.Reload {
+		open = session.Reload
+	}
+	p, err := open(ctx, key)
 	if err != nil {
-		// On timeout, try returning partial result from cache
-		if errors.Is(err, context.DeadlineExceeded) {
-			if cached := session.GetCached(key); cached != nil && cached.Document() != nil {
-				return &ToolCallResult{
-					Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("[partial result - timeout]\n%s",
-						dom.CleanTextContent(cached.Document().DocumentElement()))}},
-				}, nil
-			}
-		}
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
 			IsError: true,
@@ -93,7 +90,12 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		output = output[:maxLen] + "\n\n[truncated]"
 	}
 
-	return contentResult(openNotice(key, p), output), nil
+	notice := openNotice(key, p)
+	if cached {
+		age := time.Since(p.LoadedAt()).Round(time.Second)
+		notice = strings.TrimSuffix(fmt.Sprintf("cached: loaded %s ago\n%s", age, notice), "\n")
+	}
+	return contentResult(notice, output), nil
 }
 
 func serializeDocJSON(doc *dom.Document) string {

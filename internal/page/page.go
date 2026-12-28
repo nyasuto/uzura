@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/js"
@@ -82,6 +83,7 @@ type Page struct {
 	url                string
 	respHeaders        http.Header
 	respStatusCode     int
+	loadedAt           time.Time
 	vm                 *js.VM
 	vmOptions          []js.Option
 	networkObserver    NetworkObserver
@@ -264,6 +266,13 @@ func (p *Page) ResponseStatusCode() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.respStatusCode
+}
+
+// LoadedAt returns when the current document was loaded.
+func (p *Page) LoadedAt() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.loadedAt
 }
 
 // VM returns the JavaScript VM, creating one if needed.

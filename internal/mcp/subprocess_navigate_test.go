@@ -41,7 +41,7 @@ func TestSubprocess_BuyThroughForm(t *testing.T) {
 		t.Helper()
 		args["js"] = true
 		result := p.callTool(t, tool, args)
-		text := result.Content[0].Text
+		text := result.Text()
 		for _, w := range want {
 			if result.IsError || !strings.Contains(text, w) {
 				t.Fatalf("%s %v: lacks %q (error=%v):\n%s", tool, args, w, result.IsError, text)

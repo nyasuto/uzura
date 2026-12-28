@@ -84,6 +84,34 @@ func (ps *PageSession) GetOrNavigate(ctx context.Context, key pageKey) (*page.Pa
 	return p, nil
 }
 
+// Reload fetches key.url again, always with a GET, and keeps the cookies of the
+// page cached for key. If the fetch fails, the cached page stays as it was.
+func (ps *PageSession) Reload(ctx context.Context, key pageKey) (*page.Page, error) {
+	p := ps.GetCached(key)
+	if p == nil {
+		return ps.GetOrNavigate(ctx, key)
+	}
+	doc := p.Document()
+	err := p.Navigate(ctx, key.url)
+	if p.Document() != doc {
+		ps.forgetNodes(p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// forgetNodes drops the node IDs of p, whose document is gone.
+func (ps *PageSession) forgetNodes(p *page.Page) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.nodePage == p {
+		ps.nodeMap = make(map[int]*dom.Element)
+		ps.nodePage = nil
+	}
+}
+
 // GetCached returns the previously cached page for key, or nil if not cached.
 func (ps *PageSession) GetCached(key pageKey) *page.Page {
 	ps.mu.Lock()

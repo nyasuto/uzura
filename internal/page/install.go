@@ -99,6 +99,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.private = d.private
 	p.respHeaders = d.headers
 	p.respStatusCode = d.status
+	p.loadedAt = time.Now()
 	p.mu.Unlock()
 
 	// Fire background resource hint requests to mimic browser behavior.

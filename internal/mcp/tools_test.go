@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -86,7 +87,7 @@ func TestToolsListHandler(t *testing.T) {
 	if tool.Name != "browse" {
 		t.Errorf("name = %q, want %q", tool.Name, "browse")
 	}
-	if tool.Description != "URLを開いてページのコンテンツを取得する" {
+	if !strings.HasPrefix(tool.Description, "URLを開いてページのコンテンツを取得する") {
 		t.Errorf("description = %q", tool.Description)
 	}
 
