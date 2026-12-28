@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version-file: .github/go-version
           # Release binaries must be built with the newest patch release,
           # otherwise they ship with already-fixed stdlib vulnerabilities.
           check-latest: true
