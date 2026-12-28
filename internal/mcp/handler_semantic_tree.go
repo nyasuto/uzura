@@ -97,7 +97,5 @@ func handleSemanticTree(session *PageSession, arguments json.RawMessage) (*ToolC
 		output = "(no semantic structure found)"
 	}
 
-	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: output}},
-	}, nil
+	return contentResult(openNotice(key, p), output), nil
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/markdown"
-	"github.com/nyasuto/uzura/internal/network"
 )
 
 const browseTimeout = 30 * time.Second
@@ -73,13 +72,6 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		}, nil
 	}
 
-	// Detect Cloudflare challenge pages.
-	cfResult := network.DetectCloudflare(
-		p.ResponseHeaders(),
-		p.ResponseStatusCode(),
-		dom.Serialize(doc),
-	)
-
 	var output string
 	switch params.Format {
 	case "html":
@@ -87,14 +79,9 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	case "json":
 		output = serializeDocJSON(doc)
 	case "markdown":
-		output = renderMarkdownWithCloudflare(doc, p.URL(), cfResult)
+		output = markdown.RenderWithFallback(doc, p.URL())
 	default: // "text"
 		output = dom.CleanTextContent(doc.DocumentElement())
-	}
-
-	// Prepend Cloudflare warning for non-markdown formats.
-	if cfResult.Detected && params.Format != "markdown" {
-		output = fmt.Sprintf("[cloudflare challenge detected: %s]\n\n%s", cfResult.Reason, output)
 	}
 
 	// Apply default max length if not specified
@@ -106,9 +93,7 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		output = output[:maxLen] + "\n\n[truncated]"
 	}
 
-	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: output}},
-	}, nil
+	return contentResult(openNotice(key, p), output), nil
 }
 
 func serializeDocJSON(doc *dom.Document) string {
@@ -150,12 +135,4 @@ func docToMap(n dom.Node) map[string]any {
 		m["children"] = kids
 	}
 	return m
-}
-
-func renderMarkdownWithCloudflare(doc *dom.Document, pageURL string, cf *network.CloudflareResult) string {
-	md := markdown.RenderWithFallback(doc, pageURL)
-	if !cf.Detected {
-		return md
-	}
-	return markdown.InjectCloudflareMetadata(md, cf.Reason)
 }

@@ -79,12 +79,3 @@ func DetectCloudflareFromHTML(body string) *CloudflareResult {
 
 	return &CloudflareResult{}
 }
-
-// DetectCloudflare performs both header-based and content-based detection,
-// returning the first positive result.
-func DetectCloudflare(headers http.Header, statusCode int, body string) *CloudflareResult {
-	if r := DetectCloudflareFromHeaders(headers, statusCode); r.Detected {
-		return r
-	}
-	return DetectCloudflareFromHTML(body)
-}
