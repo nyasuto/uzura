@@ -160,13 +160,17 @@ func TestRobotsFailureIsKept(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
 	f := NewFetcher(&FetcherOptions{ObeyRobots: true})
+	start := time.Now()
 	for range 3 {
-		if _, err := f.Fetch(srv.URL + "/public"); err == nil || !strings.Contains(err.Error(), "robots.txt first: HTTP 503") { //nolint:bodyclose // fails
+		if _, err := f.Fetch(srv.URL + "/public?EOF"); err == nil || !strings.Contains(err.Error(), "robots.txt first: HTTP 503") { //nolint:bodyclose // fails
 			t.Errorf("err = %v", err)
 		}
 	}
 	if n := asked.Load(); n != 1 {
 		t.Errorf("robots.txt requested %d times, want 1", n)
+	}
+	if d := time.Since(start); d >= retryBaseDelay {
+		t.Errorf("took %v, so the failure was tried again", d)
 	}
 }
 

@@ -21,6 +21,11 @@ type robotsRule struct {
 	pattern string // see normalizePath, may contain * and a final $
 }
 
+// length is the number of characters that the pattern has without encoding.
+func (r robotsRule) length() int {
+	return len(r.pattern) - 2*strings.Count(r.pattern, "%") // each starts a %XX
+}
+
 func parseRobots(text string) robotsRules {
 	var groups robotsRules
 	inAgents := false // whether the line before named an agent, too
@@ -60,7 +65,8 @@ func parseRobots(text string) robotsRules {
 // decides, and an allow rule wins over a disallow rule of the same length.
 func (r robotsRules) allow(userAgent string, u *url.URL) bool {
 	target := &url.URL{Path: "/" + strings.TrimPrefix(normalizePath(u.EscapedPath(), false), "/")}
-	path := target.ResolveReference(target).Path // without . and .., as the server sees it
+	// The server sees the path without . and .., so a pattern with them never matches.
+	path := target.ResolveReference(target).Path
 	if path == "/robots.txt" {
 		return true
 	}
@@ -70,7 +76,7 @@ func (r robotsRules) allow(userAgent string, u *url.URL) bool {
 
 	allowed, longest := true, -1
 	for _, rule := range r.rulesOf(userAgent) {
-		if n := len(rule.pattern); (n > longest || n == longest && rule.allow) && matchRobots(rule.pattern, path) {
+		if n := rule.length(); (n > longest || n == longest && rule.allow) && matchRobots(rule.pattern, path) {
 			allowed, longest = rule.allow, n
 		}
 	}

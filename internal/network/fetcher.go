@@ -267,7 +267,8 @@ func setHeaders(req *http.Request, h http.Header) {
 // isRetryable returns true for transient network errors worth retrying.
 func isRetryable(err error) bool {
 	// These are final. The texts below could be in their URL.
-	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) || errors.Is(err, uzerr.ErrRobotsDisallowed) {
+	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) || errors.Is(err, uzerr.ErrRobotsDisallowed) ||
+		errors.As(err, new(robotsStatusError)) {
 		return false
 	}
 	// Connection reset, refused, timeout

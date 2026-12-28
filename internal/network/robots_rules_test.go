@@ -44,6 +44,8 @@ func TestRobotsRules(t *testing.T) {
 		{"longer disallow", "User-agent: *\nAllow: /\nDisallow: /a", bot, "/a", false},
 		{"same length", "User-agent: *\nDisallow: /a\nAllow: /a", bot, "/a", true},
 
+		{"dollar counts once", "User-agent: *\nDisallow: /api/secret/\nAllow: /*?$format=", bot, "/api/secret/?$format=x", false},
+
 		{"wildcard", "User-agent: *\nDisallow: /*/private", bot, "/u/1/private/x", false},
 		{"wildcard without match", "User-agent: *\nDisallow: /*/private", bot, "/private", true},
 		{"wildcards in order", "User-agent: *\nDisallow: /*b*a", bot, "/ab", true},
