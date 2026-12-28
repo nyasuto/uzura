@@ -26,6 +26,10 @@ var (
 // ErrPageClosed is returned when an operation is attempted on a closed page.
 var ErrPageClosed = errors.New("page is closed")
 
+// ErrSuperseded is returned by a navigation when another one of the same page
+// starts before it is done.
+var ErrSuperseded = errors.New("another navigation took over")
+
 // NetworkEvent represents a network event emitted during page loading.
 type NetworkEvent struct {
 	Type      NetworkEventType
@@ -110,6 +114,7 @@ type Page struct {
 	private            bool       // the document came from a private address
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
 	loaderID           string
+	stopNavigation     context.CancelCauseFunc // of the latest navigation, or nil
 }
 
 // Options configures a Page.

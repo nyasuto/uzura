@@ -8,11 +8,16 @@ import (
 	"github.com/nyasuto/uzura/internal/page"
 )
 
+// maxScriptBodies limits the memory for the scripts of one page. Beyond it,
+// clients can still see that a script was loaded, but not what is in it.
+const maxScriptBodies = 20 << 20
+
 // NetworkDomain handles CDP Network domain methods.
 type NetworkDomain struct {
 	*pageState
-	mu     sync.Mutex
-	bodies map[string][]byte // response bodies of the current document, by request ID
+	mu         sync.Mutex
+	bodies     map[string][]byte // response bodies of the current document, by request ID
+	scriptSize int               // of the scripts in bodies
 }
 
 func newNetworkDomain(s *pageState) *NetworkDomain {
@@ -137,6 +142,9 @@ func (d *NetworkDomain) storeBody(evt page.NetworkEvent) {
 	defer d.mu.Unlock()
 	if evt.Resource == page.ResourceDocument {
 		clear(d.bodies)
+		d.scriptSize = 0
+	} else if d.scriptSize += len(evt.Body); d.scriptSize > maxScriptBodies {
+		return
 	}
 	d.bodies[evt.RequestID] = evt.Body
 }

@@ -37,6 +37,21 @@ func (s *pageState) withVM(ctx context.Context, fn func(*js.VM) error) error {
 	})
 }
 
+// awaitObjects waits while the objects belong to a page that is still loading.
+// The client knows them already if that page has written them to the console.
+func (s *pageState) awaitObjects(ctx context.Context, ids ...string) error {
+	for _, id := range ids {
+		for vm := s.objects.owner(id); vm != nil && !vm.Ended() && vm != s.page.VM(); {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	return nil
+}
+
 // world returns the execution context ID of an isolated world. The worlds are
 // a formality for the client: all of them share the VM of the page.
 func (s *pageState) world(name string) (id int, created bool) {

@@ -66,7 +66,7 @@ func TestEvaluate_Objects(t *testing.T) {
 	for script, want := range map[string]string{
 		`({a: [1, "b"]})`:             `{"a":[1,"b"]}`,
 		`document.querySelector("p")`: `{}`,
-		`var a = {}; a.a = a; a`:      `[object Object]`,
+		`var a = {}; a.a = a; a`:      `[object Object] (TypeError: Converting circular structure to JSON)`,
 		`null`:                        `null`,
 	} {
 		_, result := callTool(s, "evaluate", fmt.Sprintf(`{"url":%q,"script":%q}`, ts.URL, script))

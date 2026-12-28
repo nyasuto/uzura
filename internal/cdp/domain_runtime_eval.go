@@ -59,14 +59,14 @@ func (d *RuntimeDomain) run(ctx context.Context, await, byValue bool, script fun
 		var v goja.Value
 		err := vm.Guard(ctx, func() (err error) {
 			v, err = script(vm)
-			var exception *goja.Exception
-			if errors.As(err, &exception) || isSyntaxError(err) {
-				done, out.thrown = true, err.Error()
-				return nil
-			}
 			return err
 		})
-		if err != nil || done {
+		var exception *js.ScriptError
+		if errors.As(err, &exception) || isSyntaxError(err) {
+			done, out.thrown = true, err.Error()
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		return vm.GuardPage(ctx, func() error {
@@ -148,6 +148,14 @@ func (d *RuntimeDomain) callFunctionOn(sess *Session, params json.RawMessage) (j
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
+	}
+
+	ids := []string{p.ObjectID}
+	for _, arg := range p.Arguments {
+		ids = append(ids, arg.ObjectID)
+	}
+	if err := d.awaitObjects(sess.ctx, ids...); err != nil {
+		return nil, nil, err
 	}
 
 	out, err := d.run(sess.ctx, p.AwaitPromise, p.ReturnByValue, func(vm *js.VM) (goja.Value, error) {

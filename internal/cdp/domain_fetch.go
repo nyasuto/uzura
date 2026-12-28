@@ -226,21 +226,23 @@ func (d *FetchDomain) intercept(ctx context.Context, req page.InterceptedRequest
 		evt["responseHeaders"] = headerToEntries(req.ResponseHeaders)
 	}
 
-	if sess != nil {
-		_ = sess.SendEvent("Fetch.requestPaused", evt)
-	}
-
-	select {
-	case decision := <-ch:
-		d.mu.Lock()
-		delete(d.pausedResponses, req.RequestID)
-		d.mu.Unlock()
-		return d.decisionToResult(decision), nil
-	case <-ctx.Done():
+	defer func() {
 		d.mu.Lock()
 		delete(d.pending, req.RequestID)
 		delete(d.pausedResponses, req.RequestID)
 		d.mu.Unlock()
-		return nil, ctx.Err()
+	}()
+	// A session that is gone, now or later, will not decide anything.
+	if err := sess.SendEvent("Fetch.requestPaused", evt); err != nil {
+		return nil, nil //nolint:nilerr // the request goes on
 	}
+	select {
+	case decision := <-ch:
+		return d.decisionToResult(decision), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-sess.ctx.Done():
+	case <-sess.detached:
+	}
+	return nil, nil
 }

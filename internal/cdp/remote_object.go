@@ -67,6 +67,13 @@ func (s *ObjectStore) Release(id string) {
 	delete(s.byID, id)
 }
 
+// owner returns the VM that the value with the given objectId belongs to.
+func (s *ObjectStore) owner(id string) *js.VM {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.byID[id].vm
+}
+
 // Value returns the value of vm with the given objectId.
 func (s *ObjectStore) Value(vm *js.VM, id string) (goja.Value, error) {
 	s.mu.Lock()
@@ -156,7 +163,7 @@ func describeValue(vm *js.VM, v goja.Value) (ro RemoteObject, needsStore bool) {
 		return serializePrimitive(v.Export()), false
 	}
 
-	class := obj.ClassName()
+	class := vm.ClassOf(obj)
 	ro = RemoteObject{Type: "object", ClassName: class, Description: class}
 	if n := vm.NodeOf(v); n != nil {
 		ro.Subtype, ro.ClassName, ro.Description = "node", "Node", n.NodeName()

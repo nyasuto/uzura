@@ -332,10 +332,19 @@ func (b *docBinder) wrapFragment(frag *dom.DocumentFragment) goja.Value {
 	return obj
 }
 
-// unwrapNode returns the node that v stands for. It throws a TypeError if there
-// is none, or if it is the document, which cannot be moved around.
+// unwrapNode is mustBeNode for nodes that can be moved around, which the
+// document cannot.
 func (b *docBinder) unwrapNode(v goja.Value) dom.Node {
-	if n := b.nodeOf(v); n != nil && n != dom.Node(b.doc) {
+	n := b.mustBeNode(v)
+	if n == dom.Node(b.doc) {
+		panic(b.vm.runtime.NewTypeError("argument is the document"))
+	}
+	return n
+}
+
+// mustBeNode returns the node that v stands for, or throws a TypeError.
+func (b *docBinder) mustBeNode(v goja.Value) dom.Node {
+	if n := b.nodeOf(v); n != nil {
 		return n
 	}
 	panic(b.vm.runtime.NewTypeError("argument is not a DOM node"))

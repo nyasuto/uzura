@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -119,6 +120,17 @@ func TestGettersOfPublicPageCannotReachLAN(t *testing.T) {
 			_, _, err := p.Evaluate(ctx, script)
 			return err
 		},
+		"console": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, `console.log(`+script+`)`)
+			return err
+		},
+		"exception": func(p *Page) error {
+			_, _, err := p.Evaluate(ctx, `throw {toString: function() { `+script+`.x }}`)
+			if err == nil {
+				return errors.New("no exception")
+			}
+			return nil
+		},
 		"CDP client": func(p *Page) error {
 			_, err := p.Run(ctx, 0, func(vm *js.VM) error {
 				return vm.GuardPage(ctx, func() error {
@@ -135,7 +147,8 @@ func TestGettersOfPublicPageCannotReachLAN(t *testing.T) {
 			if err := look(p); err != nil {
 				t.Fatal(err)
 			}
-			if hits := l.reached(); hits != "" || !strings.Contains(console.String(), "private address") {
+			// A failed action does not navigate at all.
+			if hits := l.reached(); hits != "" || name != "exception" && !strings.Contains(console.String(), "private address") {
 				t.Errorf("private server got %q, console = %q", hits, console)
 			}
 		})

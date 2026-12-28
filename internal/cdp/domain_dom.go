@@ -45,6 +45,13 @@ type nodeHandler func(vm *js.VM, params json.RawMessage) (json.RawMessage, []Eve
 
 func (d *DOMDomain) exclusive(h nodeHandler) SessionHandler {
 	return func(sess *Session, params json.RawMessage) (result json.RawMessage, events []Event, err error) {
+		var p struct {
+			ObjectID string `json:"objectId"` // some of the methods have it
+		}
+		_ = json.Unmarshal(params, &p) // which h does again
+		if waitErr := d.awaitObjects(sess.ctx, p.ObjectID); waitErr != nil {
+			return nil, nil, waitErr
+		}
 		err = d.withVM(sess.ctx, func(vm *js.VM) (err error) {
 			result, events, err = h(vm, params)
 			return err

@@ -47,7 +47,7 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 	})
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("javascript binding failed: %v", r)
+			err = panicError(r)
 		}
 		if !stop() {
 			// Wait for the late interrupt, then drop it, so that it cannot
@@ -60,7 +60,14 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 		}
 		vm.ctx = outer
 	}()
-	return fn()
+	return vm.withoutValues(fn())
+}
+
+func panicError(r interface{}) error {
+	if interrupted, ok := r.(*goja.InterruptedError); ok {
+		return interrupted
+	}
+	return fmt.Errorf("javascript binding failed: %v", r)
 }
 
 // Guard runs fn, which executes a script of the caller, with ctx as its limit.
@@ -70,8 +77,8 @@ func (vm *VM) Guard(ctx context.Context, fn func() error) error {
 	return vm.guard(ctx, fn)
 }
 
-// GuardPage is Guard for looking at values, which can run code of the page such
-// as getters. If that code navigates, it is not the caller who wants to.
+// GuardPage is Guard for looking at values, not for running a script of the
+// caller.
 func (vm *VM) GuardPage(ctx context.Context, fn func() error) error {
 	return vm.guard(ctx, fn)
 }
@@ -116,7 +123,7 @@ func (vm *VM) call(cb goja.Callable, this goja.Value, args ...goja.Value) goja.V
 
 // ReportError writes an uncaught script error to the console writer.
 func (vm *VM) ReportError(err error) {
-	fmt.Fprintf(vm.writer, "ERROR: Uncaught %v\n", err)
+	fmt.Fprintf(vm.writer, "ERROR: Uncaught %v\n", vm.withoutValues(err))
 }
 
 // RunTimers runs the timers that come due within the settle period, and stops

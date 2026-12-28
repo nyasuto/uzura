@@ -12,7 +12,8 @@ import (
 // It provides the ability to push events to the client.
 type Session struct {
 	*connection
-	id string // of the target session, or "" for the connection itself
+	id       string          // of the target session, or "" for the connection itself
+	detached <-chan struct{} // closed when the client detaches the target session
 }
 
 // connection is shared by the sessions that a client has on it.
@@ -29,8 +30,8 @@ func newSession(ctx context.Context, conn *websocket.Conn) *Session {
 
 // target returns the session with the given ID on the same connection. Its
 // events carry the ID, without which clients cannot tell the page.
-func (s *Session) target(id string) *Session {
-	return &Session{connection: s.connection, id: id}
+func (s *Session) target(id string, detached <-chan struct{}) *Session {
+	return &Session{connection: s.connection, id: id, detached: detached}
 }
 
 // SendEvent pushes a CDP event to the connected client.

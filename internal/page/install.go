@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nyasuto/uzura/internal/css"
+	"github.com/nyasuto/uzura/internal/dom"
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
@@ -50,6 +51,15 @@ type document struct {
 // script that then leads nowhere does not make it fail; the page stays at the
 // last document that did load, and StrandedBy tells why.
 func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	p.mu.Lock()
+	if p.stopNavigation != nil {
+		p.stopNavigation(ErrSuperseded)
+	}
+	p.stopNavigation = stop
+	p.mu.Unlock()
+
 	for hops := 0; ; hops++ {
 		var next *js.Navigation
 		if hops > maxClientRedirects {
@@ -63,6 +73,9 @@ func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator strin
 		case p.IsClosed():
 			// Whatever the error is, there is no document to return to.
 			return moved, ErrPageClosed
+		case errors.Is(context.Cause(ctx), ErrSuperseded):
+			// What the page shows now is up to the other navigation.
+			return moved, ErrSuperseded
 		case err == nil && next == nil:
 			return true, nil
 		case err == nil:
@@ -136,12 +149,35 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 		next = vm.TakeNavigation()
 	}
 
+	pageCtx, err := p.publish(ctx, d, doc, vm)
+	if err != nil {
+		if vm != nil {
+			vm.End()
+		}
+		return nil, err
+	}
+
+	// Fire background resource hint requests to mimic browser behavior.
+	if !d.mocked {
+		go p.sendResourceHints(pageCtx, d, resourceURLs)
+	}
+	return next, nil
+}
+
+// publish makes d the current document and returns the context of the page. It
+// fails if the page was closed, or if ctx belongs to an outdated navigation.
+func (p *Page) publish(ctx context.Context, d *document, doc *dom.Document, vm *js.VM) (pageCtx context.Context, err error) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return nil, ErrPageClosed
 	}
-	previous := p.vm // bound to the previous document
+	if errors.Is(context.Cause(ctx), ErrSuperseded) {
+		return nil, ErrSuperseded
+	}
+	if p.vm != nil {
+		defer p.vm.End() // it is bound to the previous document
+	}
 	p.doc = doc
 	p.vm = vm
 	p.url = d.url
@@ -151,17 +187,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
 	p.strandedBy = nil
-	pageCtx := p.ctx
-	p.mu.Unlock()
-	if previous != nil {
-		previous.End()
-	}
-
-	// Fire background resource hint requests to mimic browser behavior.
-	if !d.mocked {
-		go p.sendResourceHints(pageCtx, d, resourceURLs)
-	}
-	return next, nil
+	return p.ctx, nil
 }
 
 // runScripts runs the page's scripts within their time limit. The external

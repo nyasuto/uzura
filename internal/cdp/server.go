@@ -224,7 +224,10 @@ func (s *Server) RegisterScope(sessionID string) *handlerScope {
 // RemoveScope removes the handler scope for the given session ID.
 func (s *Server) RemoveScope(sessionID string) {
 	s.mu.Lock()
-	delete(s.scopes, sessionID)
+	if sc, ok := s.scopes[sessionID]; ok {
+		close(sc.removed)
+		delete(s.scopes, sessionID)
+	}
 	s.mu.Unlock()
 }
 
@@ -278,7 +281,7 @@ func (s *Server) dispatch(sess *Session, req Request) (resp Response, events []E
 		h, sh, found := sc.lookup(req.Method)
 		if found {
 			if sh != nil {
-				result, events, err := sh(sess.target(req.SessionID), req.Params)
+				result, events, err := sh(sess.target(req.SessionID, sc.removed), req.Params)
 				if err != nil {
 					return Response{
 						ID:    req.ID,

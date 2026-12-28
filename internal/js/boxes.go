@@ -58,8 +58,8 @@ func (b *docBinder) setupBoxes() error {
 		"viewport":  []interface{}{viewportWidth, viewportHeight},
 		"localName": func(v goja.Value) string { return element(v).LocalName() },
 		"control":   func(v goja.Value) goja.Value { return orNull(b.labeledControl(element(v))) },
-		"contains":  func(v, other goja.Value) bool { return b.nodeOf(v).Contains(b.nodeOf(other)) },
-		"root":      func(v goja.Value) goja.Value { return b.wrapNode(rootOf(b.nodeOf(v))) },
+		"contains":  func(v, other goja.Value) bool { return b.mustBeNode(v).Contains(b.nodeOf(other)) },
+		"root":      func(v goja.Value) goja.Value { return b.wrapNode(rootOf(b.mustBeNode(v))) },
 		"box": func(v goja.Value) goja.Value {
 			if x, y, ok := s.place(b.doc, element(v)); ok {
 				return rt.NewArray(x, y, boxWidth, boxHeight)

@@ -3,9 +3,14 @@ package cdp_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/coder/websocket"
+	"github.com/nyasuto/uzura/internal/cdp"
 )
 
 // Sessions work with their own page, and their events say so.
@@ -151,5 +156,114 @@ func TestConsoleObjects(t *testing.T) {
 	c.call("Page.navigate", map[string]string{"url": site + "/next"})
 	if resp := c.try("Runtime.callFunctionOn", read); resp.Error == nil {
 		t.Errorf("after a navigation: %s", resp.Result)
+	}
+}
+
+// A console message can arrive while its page is still loading. The client may
+// look at it right away.
+func TestConsoleObjectsDuringLoad(t *testing.T) {
+	c, site := newClient(t, true, map[string]string{"/": `<b>b</b><script>console.log({a: 1}, document.querySelector("b")); setTimeout(() => {}, 200)</script>`})
+	c.call("Runtime.enable", nil)
+	navigation := c.send("Page.navigate", map[string]string{"url": site})
+	var logged struct{ Args []handle }
+	for logged.Args == nil {
+		var e clientEvent
+		if err := json.Unmarshal(readRPC(t, c.ctx, c.conn), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Method == "Runtime.consoleAPICalled" {
+			_ = json.Unmarshal(e.Params, &logged)
+		}
+	}
+	read := c.send("Runtime.callFunctionOn", map[string]string{"objectId": logged.Args[0].ObjectID, "functionDeclaration": `function() { return this.a }`})
+	describe := c.send("DOM.describeNode", map[string]string{"objectId": logged.Args[1].ObjectID})
+	got := map[int64]rpcResponse{}
+	for len(got) < 3 {
+		var resp rpcResponse
+		if err := json.Unmarshal(readRPC(t, c.ctx, c.conn), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.ID != 0 {
+			got[resp.ID] = resp
+		}
+	}
+	for id, want := range map[int]string{navigation: `"loaderId"`, read: `"value":1`, describe: `"localName":"b"`} {
+		if resp := got[int64(id)]; !strings.Contains(string(resp.Result), want) {
+			t.Errorf("%s %+v, want %s", resp.Result, resp.Error, want)
+		}
+	}
+}
+
+// A client that is gone cannot decide about requests, so they go on.
+func TestInterceptionEndsWithItsSession(t *testing.T) {
+	for name, leave := range map[string]func(c *client, session string){
+		"detached": func(c *client, session string) {
+			c.call("Target.detachFromTarget", map[string]string{"sessionId": session})
+		},
+		"disconnected": func(c *client, _ string) { c.conn.Close(websocket.StatusNormalClosure, "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, "<title>%s</title>", r.URL.Path)
+			}))
+			defer site.Close()
+			s := cdp.NewServer(cdp.WithAddr("127.0.0.1:0"))
+			cdp.Setup(s, cdp.SetupOptions{})
+			owner := connect(t, s)
+			other := &client{t: t, ctx: owner.ctx, conn: dialWS(t, owner.ctx, s.Addr())}
+			session := owner.attach("")
+			owner.session = session
+			owner.call("Fetch.enable", nil)
+
+			// One request is waiting for a decision, and one comes later.
+			waiting := other.send("Page.navigate", map[string]string{"url": site.URL + "/1"})
+			var e clientEvent
+			for e.Method != "Fetch.requestPaused" {
+				if err := json.Unmarshal(readRPC(t, owner.ctx, owner.conn), &e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owner.session = ""
+			leave(owner, session)
+			if resp := other.wait(waiting); strings.Contains(string(resp.Result), "errorText") {
+				t.Errorf("waiting request: %s", resp.Result)
+			}
+			if got := string(other.call("Page.navigate", map[string]string{"url": site.URL + "/2"})); strings.Contains(got, "errorText") {
+				t.Errorf("later request: %s", got)
+			}
+			if got := other.evaluate(`document.title`); got != "/2" {
+				t.Errorf("title = %s", got)
+			}
+		})
+	}
+}
+
+func TestScriptBodiesAreLimited(t *testing.T) {
+	pages := map[string]string{"/": ""}
+	for i := range 4 {
+		path := fmt.Sprintf("/%d.js", i)
+		pages["/"] += "<script src=" + path + "></script>"
+		pages[path] = "//" + strings.Repeat("x", 9<<20)
+	}
+	c, site := newClient(t, true, pages)
+	c.conn.SetReadLimit(1 << 30)
+	c.call("Network.enable", nil)
+	c.call("Page.navigate", map[string]string{"url": site})
+	var ids []string
+	for _, e := range c.events {
+		var p struct{ RequestID, Type string }
+		_ = json.Unmarshal(e.Params, &p)
+		if e.Method == "Network.responseReceived" && p.Type == "Script" {
+			ids = append(ids, p.RequestID)
+		}
+	}
+	kept := 0
+	for _, id := range ids {
+		if resp := c.try("Network.getResponseBody", map[string]string{"requestId": id}); resp.Error == nil {
+			kept++
+		}
+	}
+	if len(ids) != 4 || kept != 2 {
+		t.Errorf("kept %d of %d bodies, want 2 of 4", kept, len(ids))
 	}
 }
