@@ -23,14 +23,14 @@ var (
 
 // Click clicks el as a user would: listeners run, then links, buttons, labels
 // and checkboxes do what they normally do. If that leads to another page, the
-// request is available from TakeNavigation.
+// request is available from TakeNavigation. If invalid fields keep a form from
+// being submitted, the error is a *ValidationError.
 func (vm *VM) Click(ctx context.Context, el *dom.Element) error {
 	return vm.act(ctx, func(b *docBinder) error {
 		if isDisabled(el) {
 			return ErrDisabled
 		}
-		b.click(el)
-		return nil
+		return b.submitting(func() { b.click(el) })
 	})
 }
 
@@ -49,7 +49,7 @@ func (vm *VM) Fill(ctx context.Context, el *dom.Element, value string) error {
 				return fmt.Errorf("%w: %q", ErrNoOption, value)
 			}
 		} else {
-			setControlValue(el, value)
+			b.setValue(el, value, true)
 		}
 		b.fireChange(el)
 		return nil
@@ -57,6 +57,7 @@ func (vm *VM) Fill(ctx context.Context, el *dom.Element, value string) error {
 }
 
 // Submit submits the form that el is, or belongs to, like pressing Enter.
+// It fails with a *ValidationError if fields of the form are invalid.
 func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
 	return vm.act(ctx, func(b *docBinder) error {
 		form := el
@@ -72,12 +73,10 @@ func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
 				if isDisabled(c) {
 					return ErrDisabled
 				}
-				b.click(c)
-				return nil
+				return b.submitting(func() { b.click(c) })
 			}
 		}
-		b.requestSubmit(form, nil)
-		return nil
+		return b.submitting(func() { b.requestSubmit(form, nil) })
 	})
 }
 
@@ -140,14 +139,12 @@ func (b *docBinder) toggle(el *dom.Element) (undo func(), changed bool) {
 			return func() {}, false
 		}
 		var previous []*dom.Element
-		name, form := el.GetAttribute("name"), b.formOwner(el)
-		walkElements(b.doc, func(o *dom.Element) {
-			if name != "" && o.LocalName() == "input" && inputType(o) == "radio" &&
-				o.HasAttribute("checked") && o.GetAttribute("name") == name && b.formOwner(o) == form {
+		for _, o := range b.radioGroup(el) {
+			if o.HasAttribute("checked") {
 				previous = append(previous, o)
 				o.RemoveAttribute("checked")
 			}
-		})
+		}
 		el.SetAttribute("checked", "")
 		return func() {
 			el.RemoveAttribute("checked")

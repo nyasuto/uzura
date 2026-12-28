@@ -86,7 +86,9 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 `interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。`semantic_tree` と同じ `url` と `js` を渡してください。
 
-クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。入力値の検証（`required` など）には未対応です。
+クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。
+
+入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
 #### ページの script
 

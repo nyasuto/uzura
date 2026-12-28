@@ -11,7 +11,7 @@ var reflectedAttributes = map[string]string{
 }
 
 // booleanAttributes are attributes whose presence is exposed as a boolean.
-var booleanAttributes = []string{"checked", "disabled", "selected"}
+var booleanAttributes = []string{"checked", "disabled", "required", "selected"}
 
 // addFormProperties adds the reflected attributes and the members that links,
 // forms and form controls need.
@@ -42,7 +42,7 @@ func (b *docBinder) addFormProperties(obj *goja.Object, el *dom.Element) {
 	}
 	accessor("value",
 		func() interface{} { return controlValue(el) },
-		func(v goja.Value) { setControlValue(el, v.String()) })
+		func(v goja.Value) { b.setValue(el, v.String(), false) })
 
 	// There is no rendering, so styles are accepted but have no effect.
 	_ = obj.Set("style", rt.NewObject())
@@ -73,7 +73,12 @@ func (b *docBinder) addFormProperties(obj *goja.Object, el *dom.Element) {
 			b.requestSubmit(el, submitter)
 			return goja.Undefined()
 		})
+		accessor("noValidate",
+			func() interface{} { return el.HasAttribute("novalidate") },
+			func(v goja.Value) { setBoolAttribute(el, "novalidate", v.ToBoolean()) })
+		b.addFormValidation(obj, el)
 	case "input", "button", "select", "textarea":
+		b.addValidationProperties(obj, el)
 		accessor("form", func() interface{} {
 			if form := b.formOwner(el); form != nil {
 				return b.wrapElement(form)

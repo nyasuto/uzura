@@ -14,6 +14,7 @@ func BindDocument(vm *VM, doc *dom.Document) {
 		events:     newEventStore(),
 		wrappers:   make(map[*dom.Element]*goja.Object),
 		clicking:   make(map[*dom.Element]bool),
+		edited:     make(map[*dom.Element]*controlEdits),
 		readyState: "complete",
 	}
 	vm.binder = b
@@ -35,6 +36,8 @@ type docBinder struct {
 	wrappers   map[*dom.Element]*goja.Object
 	clicking   map[*dom.Element]bool // elements whose click is being handled
 	readyState string
+	edited     map[*dom.Element]*controlEdits
+	invalid    []InvalidField // what kept the last form from being submitted
 }
 
 func (b *docBinder) makeDocumentObj() *goja.Object {
