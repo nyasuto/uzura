@@ -12,9 +12,22 @@ import (
 	"github.com/nyasuto/uzura/internal/page"
 )
 
+// withoutFavicon answers the background favicon request itself, so that h sees
+// only the requests a test makes. The favicon request can arrive at any time
+// after the page's response, and would otherwise overwrite what h recorded.
+func withoutFavicon(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/favicon.ico" {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	})
+}
+
 func TestOnRequestContinue(t *testing.T) {
 	var gotAuth string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutFavicon(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html><body>ok</body></html>"))
@@ -104,7 +117,7 @@ func TestOnRequestFulfill(t *testing.T) {
 
 func TestOnRequestURLRewrite(t *testing.T) {
 	var lastPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutFavicon(func(w http.ResponseWriter, r *http.Request) {
 		lastPath = r.URL.Path
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html></html>"))
@@ -188,7 +201,7 @@ func TestOnResponseFulfill(t *testing.T) {
 
 func TestOnRequestAndOnResponseChained(t *testing.T) {
 	var gotHeader string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withoutFavicon(func(w http.ResponseWriter, r *http.Request) {
 		gotHeader = r.Header.Get("X-Custom")
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html><body>chained</body></html>"))
