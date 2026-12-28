@@ -14,6 +14,9 @@ var (
 	// ErrTooManyRedirects indicates the redirect limit was exceeded.
 	ErrTooManyRedirects = errors.New("too many redirects")
 
+	// ErrBodyTooLarge indicates a response body exceeded the size limit.
+	ErrBodyTooLarge = errors.New("response body too large")
+
 	// ErrInvalidSelector indicates a malformed CSS selector string.
 	ErrInvalidSelector = errors.New("invalid CSS selector")
 )

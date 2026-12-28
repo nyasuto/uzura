@@ -111,18 +111,20 @@ func (r *Runner) RunFile(path string) *TestResult {
 	return result
 }
 
+// recoverAsFail records a panic as a failed test. It must be deferred directly.
+// The JS engine can panic on inputs it fails to parse, and a single test file
+// must not take down the whole run.
+func recoverAsFail(result *TestResult) {
+	if rec := recover(); rec != nil {
+		result.Status = StatusFail
+		result.Message = fmt.Sprintf("panic during test execution: %v", rec)
+	}
+}
+
 func (r *Runner) runSingle(absPath, relPath string) (result *TestResult) {
 	result = &TestResult{Test: relPath}
 
-	// The JS engine can panic on inputs it fails to parse (e.g. goja on
-	// the \u{10ffff} code-point escape). A single test file must not take
-	// down the whole run: record it as FAIL and continue.
-	defer func() {
-		if rec := recover(); rec != nil {
-			result.Status = StatusFail
-			result.Message = fmt.Sprintf("panic during test execution: %v", rec)
-		}
-	}()
+	defer recoverAsFail(result)
 
 	// Read the test file.
 	data, err := os.ReadFile(absPath)
