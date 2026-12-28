@@ -150,7 +150,7 @@ func FetchWithChallengeRetryContext(f *Fetcher, ctx context.Context, rawURL stri
 	}
 
 	// Read the challenge body to attempt solving.
-	bodyBytes, readErr := io.ReadAll(resp.Body)
+	bodyBytes, readErr := io.ReadAll(limitBody(resp.Body, MaxDocumentSize))
 	resp.Body.Close()
 	if readErr != nil {
 		return nil, fmt.Errorf("reading challenge body: %w", readErr)

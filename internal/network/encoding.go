@@ -52,7 +52,8 @@ func DecompressResponse(resp *http.Response) error {
 // DecodeResponse returns an io.Reader that decodes the response body to UTF-8.
 // It detects the charset from the Content-Type header first, then falls back
 // to scanning for a <meta charset> tag in the first 1024 bytes of the body.
-// If no charset is found or the charset is already UTF-8, the body is returned as-is.
+// If no charset is found or the charset is already UTF-8, the body is not converted.
+// Reading more than MaxDocumentSize decoded bytes fails with ErrBodyTooLarge.
 func DecodeResponse(resp *http.Response) (io.Reader, error) {
 	// Try Content-Type header first
 	charset := charsetFromContentType(resp.Header.Get("Content-Type"))
@@ -73,16 +74,16 @@ func DecodeResponse(resp *http.Response) (io.Reader, error) {
 	}
 
 	if charset == "" || isUTF8(charset) {
-		return resp.Body, nil
+		return limitBody(resp.Body, MaxDocumentSize), nil
 	}
 
 	enc, err := htmlindex.Get(charset)
 	if err != nil {
-		// Unknown encoding; return body as-is
-		return resp.Body, nil
+		// Unknown encoding; do not convert.
+		return limitBody(resp.Body, MaxDocumentSize), nil
 	}
 
-	return transform.NewReader(resp.Body, enc.NewDecoder()), nil
+	return limitBody(transform.NewReader(resp.Body, enc.NewDecoder()), MaxDocumentSize), nil
 }
 
 // charsetFromContentType extracts charset from a Content-Type header value.

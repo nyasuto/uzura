@@ -3,6 +3,7 @@ package network
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -82,7 +83,7 @@ func (f *Fetcher) getRobotRules(origin string) (*robotsRules, error) {
 
 func parseRobotsTxt(resp *http.Response) *robotsRules {
 	rules := &robotsRules{}
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(io.LimitReader(resp.Body, maxRobotsSize))
 
 	var current *robotsGroup
 	for scanner.Scan() {
