@@ -213,6 +213,26 @@ func TestInterceptorSeesScripts(t *testing.T) {
 	}
 }
 
+func TestInterceptorReplacesScripts(t *testing.T) {
+	srv := serveHTML(map[string]string{"/": `<script src="/a.js"></script>`})
+	defer srv.Close()
+	p := newPage()
+	defer p.Close()
+	p.OnRequest(func(r *Request) {
+		if strings.HasSuffix(r.URL, "/a.js") {
+			r.Fulfill(FulfillOption{Body: []byte(`document.title = "replaced"`)})
+		} else {
+			r.Continue()
+		}
+	})
+	if err := p.Navigate(context.Background(), srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Document().Title(); got != "replaced" {
+		t.Errorf("title = %q", got)
+	}
+}
+
 func TestFulfilledPageSendsNoHints(t *testing.T) {
 	hit := make(chan string, 10)
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { hit <- r.URL.Path }))

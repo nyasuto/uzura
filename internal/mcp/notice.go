@@ -34,7 +34,7 @@ func openNotice(ref PageRef, p *heldPage) string {
 		lines = append(lines, fmt.Sprintf("status: %d", status))
 	}
 	if u := p.URL(); ref.URL != "" && u != ref.URL {
-		lines = append(lines, "redirected: "+u)
+		lines = append(lines, "redirected: "+shorten(u))
 	}
 	return strings.Join(append(lines, documentNotices(p)...), "\n")
 }
@@ -56,7 +56,8 @@ func strandedNotice(p *heldPage) []string {
 }
 
 // shorten limits what a page can put into a notice, which comes with every
-// result and does not count towards max_length.
+// result and does not count towards max_length. The URL after "navigated" stays
+// whole, because callers may need it to go on.
 func shorten(s string) string {
 	const limit = 200
 	if utf8.RuneCountInString(s) <= limit {

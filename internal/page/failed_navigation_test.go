@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -61,9 +62,10 @@ func TestScriptsLeadNowhere(t *testing.T) {
 func TestInterruptedActionDoesNotNavigateLater(t *testing.T) {
 	const loop = `for (;;) {}`
 	for name, handler := range map[string]string{
-		"button":             loop,
-		"timer":              `setTimeout(function() { document.forms[0].submit() }, 0); ` + loop,
-		"timer behind timer": `e.preventDefault(); setTimeout(function() { ` + loop + ` }, 0); setTimeout(function() { document.forms[0].submit() }, 1)`,
+		"button": loop,
+		"timer":  `setTimeout(function() { document.forms[0].submit() }, 0); ` + loop,
+		// By then the page has ticked during the action.
+		"timer behind timer": `e.preventDefault(); setTimeout(function() { ` + loop + ` }, 50); setTimeout(function() { document.forms[0].submit() }, 51)`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var posts atomic.Int32
@@ -73,6 +75,7 @@ func TestInterruptedActionDoesNotNavigateLater(t *testing.T) {
 				}
 				fmt.Fprintf(w, `<body><form method="post" action="/buy"><input id="q"><button id="go">buy</button></form>
 					<script>setTimeout(function() { document.title = "from the page" }, 1050)
+					var ticks = 0; (function tick() { ticks++; setTimeout(tick, 20) })()
 					document.getElementById("go").addEventListener("click", function(e) { %s })</script>`, handler)
 			}))
 			defer srv.Close()
@@ -84,6 +87,12 @@ func TestInterruptedActionDoesNotNavigateLater(t *testing.T) {
 			}
 			if moved, err := p.Fill(context.Background(), find(t, p, "#q"), "x"); moved || err != nil || posts.Load() != 0 {
 				t.Errorf("moved = %v, err = %v, %d posts", moved, err, posts.Load())
+			}
+			if before, _ := p.VM().Eval(`ticks`); true {
+				_, err := p.Run(context.Background(), 100*time.Millisecond, func(*js.VM) error { return nil })
+				if after, _ := p.VM().Eval(`ticks`); err != nil || after == before {
+					t.Errorf("the page stopped ticking at %v (%v)", before, err)
+				}
 			}
 			if got := p.Document().Title(); got != "from the page" {
 				t.Errorf("title = %q: the timers of the page itself are to go on", got)

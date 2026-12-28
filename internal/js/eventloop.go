@@ -10,6 +10,7 @@ import (
 
 type timerEntry struct {
 	id       int
+	action   int // see BeginAction; 0 is the load of the page
 	callback goja.Callable
 	fireAt   time.Time
 	interval time.Duration
@@ -49,6 +50,8 @@ type eventLoop struct {
 	timers timerHeap
 	nextID int
 	byID   map[int]*timerEntry
+
+	action, lastAction int // see BeginAction
 }
 
 func newEventLoop() *eventLoop {
@@ -63,6 +66,7 @@ func (el *eventLoop) setTimeout(cb goja.Callable, delay time.Duration) int {
 	el.nextID++
 	entry := &timerEntry{
 		id:       el.nextID,
+		action:   el.action,
 		callback: cb,
 		fireAt:   time.Now().Add(delay),
 	}
@@ -77,6 +81,7 @@ func (el *eventLoop) setInterval(cb goja.Callable, interval time.Duration) int {
 	el.nextID++
 	entry := &timerEntry{
 		id:       el.nextID,
+		action:   el.action,
 		callback: cb,
 		fireAt:   time.Now().Add(interval),
 		interval: interval,
@@ -95,23 +100,39 @@ func (el *eventLoop) clearTimer(id int) {
 	}
 }
 
-// LastTimer returns the ID of the timer that was set last, for DropTimersAfter.
-func (vm *VM) LastTimer() int {
+// BeginAction starts a new action, such as a click, and returns its number.
+// The timers it sets belong to it, and so do those that they set in turn.
+func (vm *VM) BeginAction() int {
 	vm.loop.mu.Lock()
 	defer vm.loop.mu.Unlock()
-	return vm.loop.nextID
+	vm.loop.lastAction++
+	vm.loop.action = vm.loop.lastAction
+	return vm.loop.action
 }
 
-// DropTimersAfter clears the timers that were set after the one with this ID.
-func (vm *VM) DropTimersAfter(id int) {
+// DropTimers clears the timers that belong to an action.
+func (vm *VM) DropTimers(action int) {
 	vm.loop.mu.Lock()
 	defer vm.loop.mu.Unlock()
 	for _, entry := range vm.loop.timers {
-		if entry.id > id {
+		if entry.action == action {
 			entry.cleared = true
 			delete(vm.loop.byID, entry.id)
 		}
 	}
+}
+
+// runAs calls fn on behalf of an action and then returns to the current one.
+func (el *eventLoop) runAs(action int, fn func()) {
+	swap := func(to int) (from int) {
+		el.mu.Lock()
+		defer el.mu.Unlock()
+		from, el.action = el.action, to
+		return from
+	}
+	current := swap(action)
+	defer swap(current)
+	fn()
 }
 
 // next returns the earliest live timer if it is due by deadline, or nil.

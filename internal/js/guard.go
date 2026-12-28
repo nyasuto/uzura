@@ -102,7 +102,7 @@ func (vm *VM) RunTimers(ctx context.Context, settle time.Duration) error {
 			case <-time.After(time.Until(entry.fireAt)):
 			}
 			vm.loop.take(entry)
-			vm.call(entry.callback, goja.Undefined())
+			vm.loop.runAs(entry.action, func() { vm.call(entry.callback, goja.Undefined()) })
 			vm.loop.rearm(entry)
 		}
 		return ctx.Err()

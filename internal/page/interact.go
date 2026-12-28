@@ -53,7 +53,7 @@ func (p *Page) Run(ctx context.Context, settle time.Duration, action func(*js.VM
 
 func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*js.VM) error) (nav *js.Navigation, err error) {
 	err = p.WithVM(func(vm *js.VM) error {
-		lastTimer := vm.LastTimer()
+		number := vm.BeginAction()
 		actionErr := action(vm)
 		if actionErr == nil {
 			actionErr = vm.RunTimers(ctx, settle)
@@ -62,7 +62,7 @@ func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*j
 		nav = vm.TakeNavigation()
 		if ctx.Err() != nil {
 			// Neither may the timers of an action that was cut off.
-			vm.DropTimersAfter(lastTimer)
+			vm.DropTimers(number)
 		}
 		return actionErr
 	})
