@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -12,9 +13,9 @@ import (
 	"github.com/nyasuto/uzura/internal/network"
 )
 
-// maxPlaceholderLength is the length in runes up to which the text of a page
-// that asks for JavaScript is taken for a placeholder.
-const maxPlaceholderLength = 200
+// maxPlaceholderLength is the length in runes up to which a text that says
+// "Loading..." or the like is taken for a placeholder.
+const maxPlaceholderLength = 50
 
 // contentResult returns text as the result of a tool. A notice goes before it
 // as an item of its own, so that it cannot be mistaken for page content.
@@ -83,7 +84,7 @@ func unreadableReasons(p *heldPage) []string {
 	runnable, module := js.HasPageCode(doc), hasModuleScript(doc)
 	switch {
 	case !runnable && !module:
-	case !p.key.js && runnable && (isPlaceholder(doc) || asksForScripts(doc)):
+	case !p.key.js && runnable && (isPlaceholder(doc) || isEmptyShell(doc)):
 		return []string{"needs js: little content without the page's scripts, try js: true"}
 	case (p.key.js || !runnable) && isPlaceholder(doc):
 		return []string{"needs js: no content, the page's scripts may need features Uzura lacks (ES modules, fetch)"}
@@ -91,24 +92,25 @@ func unreadableReasons(p *heldPage) []string {
 	return nil
 }
 
-// isPlaceholder reports whether the page shows nothing, or only that it is
-// loading. A page with links or form controls has something to offer even if
-// it has no text.
+// isPlaceholder reports whether the page shows nothing, or no more than that it
+// is loading. The field spa_detected of the markdown output is a rougher guess
+// at the same: it does not look at links and at where the text is.
 func isPlaceholder(doc *dom.Document) bool {
-	if !markdown.DetectSPA(doc) {
+	if hasControls(doc) {
 		return false
 	}
-	if visibleText(doc) != "" {
-		return true
+	text := mainText(doc)
+	if text == "" {
+		return visibleText(doc) == ""
 	}
-	el, err := doc.DocumentElement().QuerySelector(`a[href], button, select, textarea, input:not([type="hidden"])`)
-	return err == nil && el == nil
+	return utf8.RuneCountInString(text) <= maxPlaceholderLength && markdown.IsLoadingText(text)
 }
 
-// asksForScripts reports whether a page with little text says in a <noscript>
-// that it needs JavaScript, like an app that only comes with its header.
-func asksForScripts(doc *dom.Document) bool {
-	if utf8.RuneCountInString(visibleText(doc)) > maxPlaceholderLength {
+// isEmptyShell reports whether the page has nothing but what surrounds its
+// content, and says in a <noscript> that it needs JavaScript. That alone means
+// little: many sites say so on pages that can be read without it.
+func isEmptyShell(doc *dom.Document) bool {
+	if mainText(doc) != "" || hasControls(doc) {
 		return false
 	}
 	for _, text := range markdown.ExtractNoscriptContent(doc) {
@@ -119,12 +121,36 @@ func asksForScripts(doc *dom.Document) bool {
 	return false
 }
 
-func visibleText(doc *dom.Document) string {
+// surroundings are the elements around the content of a page. An app often
+// comes with them, and fills in the rest with its scripts.
+var surroundings = []string{"header", "nav", "footer"}
+
+// hasControls reports whether the content has links or form controls. With them
+// a page has something to offer even if it has no text, or if it also has a
+// "Loading..." that a stylesheet, which is not read here, hides.
+func hasControls(doc *dom.Document) bool {
+	elements, err := doc.DocumentElement().QuerySelectorAll(
+		`a[href]:not([href^="#"]), button, select, textarea, input:not([type="hidden"])`)
+	return err != nil || slices.ContainsFunc(elements, func(el *dom.Element) bool {
+		for n := el.ParentNode(); n != nil; n = n.ParentNode() {
+			if parent, ok := n.(*dom.Element); ok && slices.Contains(surroundings, parent.LocalName()) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func mainText(doc *dom.Document) string { return visibleText(doc, surroundings...) }
+
+// visibleText returns the text of the page, with single spaces, except for that
+// in elements with one of the names in skip.
+func visibleText(doc *dom.Document, skip ...string) string {
 	body := doc.Body()
 	if body == nil {
 		return ""
 	}
-	return strings.TrimSpace(dom.CleanTextContent(body))
+	return strings.Join(strings.Fields(dom.CleanTextContent(body, skip...)), " ")
 }
 
 func hasModuleScript(doc *dom.Document) bool {

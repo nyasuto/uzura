@@ -6,11 +6,12 @@ import (
 )
 
 // botCheckMarkers are strings in the pages that bot protection serves instead
-// of the requested one. Ordinary pages can contain them too, for example a
-// login form with a Turnstile widget, so they count only on a refused request.
+// of the requested one. Ordinary pages can contain them too, so they count only
+// on a refused request. What a site can embed itself, such as the Turnstile
+// widget from challenges.cloudflare.com, is no sign at all: its own 403 page
+// may have a login form with one.
 var botCheckMarkers = []struct{ text, vendor string }{
 	{"_cf_chl_opt", "Cloudflare"},
-	{"challenges.cloudflare.com", "Cloudflare"},
 	{"attention required! | cloudflare", "Cloudflare"},
 	{"captcha-delivery.com", "DataDome"},
 	{"px-captcha", "HUMAN"},
