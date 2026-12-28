@@ -12,10 +12,9 @@
 
 進める順:
 
-1. ページを読めないとき、その理由を返す
-2. `page_id`（[#33](https://github.com/nyasuto/uzura/issues/33)）
-3. 出力の削減（[#34](https://github.com/nyasuto/uzura/issues/34)、[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
-4. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
+1. `page_id`（[#33](https://github.com/nyasuto/uzura/issues/33)）
+2. 出力の削減（[#34](https://github.com/nyasuto/uzura/issues/34)、[#35](https://github.com/nyasuto/uzura/issues/35)、[#41](https://github.com/nyasuto/uzura/issues/41)）
+3. 公開 Go API（[#38](https://github.com/nyasuto/uzura/issues/38)）
 
 #32 の Web API の追加は、これらより後にする。
 
@@ -47,6 +46,8 @@
 - **CDP のキーボード入力と Playwright のクリック。** Puppeteer の `page.click()` は動くが、`page.type()` に必要な `Input.dispatchKeyEvent` と、Playwright の `page.click()` は未対応。Playwright は 32 KB を超える script を送るため、WebSocket の読み取り上限で切断される。非同期ジェネレーターは goja が解釈できないので、CDP から来た script では同期の形に置き換えている（`internal/cdp/syntax.go`）。
 - **`interact` の `node:N` の説明。** ツール定義に書かれておらず、AI からは使えることが分からない。
 - **既定の User-Agent。** Chrome 130 のまま固定されている。
+- **PDF や画像を開いたとき。** HTML として読むので、意味のない文字列が本文になる。読めない理由として `Content-Type` を返すとよい。
+- **ボット対策の検知。** Cloudflare と AWS WAF は、公式文書にある応答ヘッダーで見分ける。DataDome と HUMAN は、拒否された応答の本文に含まれる文字列で見分けており、実サイトでは確認していない。
 - **互換性の再測定。** 30 サイトの結果は 2026-04-05 のもので、Phase 13 以降の改善も #91 も反映していない。手順は [`docs/site-compat/prompt.md`](docs/site-compat/prompt.md)。
 - **300 行を超えるファイル。** `cdp/domain_dom.go`、`markdown/converter.go`、`js/binding_element.go`、`dom/node.go`、`wpt/harness.go`。
 

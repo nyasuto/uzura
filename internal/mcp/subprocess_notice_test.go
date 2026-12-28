@@ -1,0 +1,130 @@
+package mcp_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// TestSubprocess_Notice checks that a page that is not what the caller expects
+// is announced in an item of its own, and that ordinary pages have none.
+func TestSubprocess_Notice(t *testing.T) {
+	mux := http.NewServeMux()
+	page := func(path string, status int, header, body string) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if name, value, ok := strings.Cut(header, ": "); ok {
+				w.Header().Set(name, value)
+			}
+			w.WriteHeader(status)
+			fmt.Fprint(w, body)
+		})
+	}
+	const app = `<script src="/app.js"></script>`
+	page("/ok", 200, "", `<p>本文</p>`)
+	page("/down", 500, "", `<p>不調です</p>`)
+	page("/old", 302, "Location: /ok", "")
+	page("/lost", 302, "Location: /gone", "")
+	page("/gone", 404, "", `<p>ありません</p>`)
+	page("/challenge", 403, "Cf-Mitigated: challenge", `<noscript>Enable JavaScript and cookies to continue</noscript>`+app)
+	page("/widget", 200, "", `<p>ログイン</p><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>`)
+	page("/app", 200, "", `<div id="root"></div>`+app)
+	page("/header", 200, "", `<header>My App</header><noscript>JavaScriptを有効にしてください</noscript>`+app)
+	page("/module", 200, "", `<div id="root"></div><script type="module" src="/app.js"></script>`)
+	page("/fills", 200, "", `<p id="p"></p><script>document.getElementById("p").textContent = "script ran"</script>`)
+	page("/form", 200, "", `<form><input name="q" placeholder="検索"></form>`+app)
+	page("/blank", 200, "", ``)
+	mux.HandleFunc("/app.js", func(http.ResponseWriter, *http.Request) {})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	const (
+		tryJS = "needs js: little content without the page's scripts, try js: true"
+		lacks = "needs js: no content, the page's scripts may need features Uzura lacks (ES modules, fetch)"
+	)
+	tests := []struct {
+		path   string
+		js     bool
+		notice string
+		body   string
+	}{
+		{"/ok", false, "", "本文"},
+		{"/down", false, "status: 500", "不調です"},
+		{"/old", false, "redirected: " + ts.URL + "/ok", "本文"},
+		{"/lost", false, "status: 404\nredirected: " + ts.URL + "/gone", "ありません"},
+		{"/challenge", false, "status: 403\nblocked: bot protection (Cloudflare) answered instead of the page", ""},
+		{"/widget", false, "", "ログイン"},
+		{"/app", false, tryJS, ""},
+		{"/app", true, lacks, ""},
+		{"/header", false, tryJS, "My App"},
+		{"/header", true, "", "My App"},
+		{"/module", false, lacks, ""},
+		{"/module", true, lacks, ""},
+		{"/fills", false, tryJS, ""},
+		{"/fills", true, "", "script ran"},
+		{"/form", false, "", ""},
+		{"/blank", false, "", ""},
+	}
+	p := startMCP(t)
+	p.initialize(t)
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s js=%v", tt.path, tt.js), func(t *testing.T) {
+			// browse comes first: it is the one that loads the page.
+			for _, tool := range []string{"browse", "semantic_tree", "query", "evaluate"} {
+				result := p.callTool(t, tool, map[string]any{
+					"url": ts.URL + tt.path, "js": tt.js, "selector": "body", "script": "1 + 1",
+				})
+				if result.IsError || len(result.Content) == 0 {
+					t.Fatalf("%s: %+v", tool, result)
+				}
+				notice, body := "", result.Content[0].Text
+				if len(result.Content) == 2 {
+					notice, body = body, result.Content[1].Text
+				}
+				if notice != tt.notice {
+					t.Errorf("%s: notice %q, want %q", tool, notice, tt.notice)
+				}
+				if (tool == "browse" || tool == "query") && !strings.Contains(body, tt.body) {
+					t.Errorf("%s: %q lacks %q", tool, body, tt.body)
+				}
+			}
+		})
+	}
+
+	t.Run("json stays valid", func(t *testing.T) {
+		result := p.callTool(t, "browse", map[string]any{"url": ts.URL + "/challenge", "format": "json"})
+		if n := len(result.Content); n != 2 || !json.Valid([]byte(result.Content[1].Text)) {
+			t.Errorf("%d items: %+v", n, result.Content)
+		}
+	})
+}
+
+// TestSubprocess_NoticeAfterNavigation checks that a link to an unreadable page
+// is reported by the action that followed it.
+func TestSubprocess_NoticeAfterNavigation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<a href="/guarded">in</a>`)
+	})
+	mux.HandleFunc("/guarded", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Amzn-Waf-Action", "captcha")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	p := startMCP(t)
+	p.initialize(t)
+	want := "navigated: " + ts.URL + "/guarded\nstatus: 405\ntitle: \nblocked: bot protection (AWS WAF) answered instead of the page"
+	click := p.callTool(t, "interact", map[string]any{"url": ts.URL + "/", "selector": "a", "action": "click"})
+	if got := click.Text(); got != "clicked\n"+want {
+		t.Errorf("interact: %q", got)
+	}
+	script := map[string]any{"url": ts.URL + "/", "script": `document.querySelector("a").click()`, "format": "markdown"}
+	if got := p.callTool(t, "evaluate", script).Content[0].Text; got != want {
+		t.Errorf("evaluate: %q", got)
+	}
+}

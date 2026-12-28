@@ -76,7 +76,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 | ツール | 説明 | 入力例 |
 |--------|------|--------|
-| `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown), `max_length` |
+| `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown), `max_length`, `reload` |
 | `semantic_tree` | ページの構造化表現を取得 | `url`, `max_depth` |
 | `query` | CSS セレクターで要素を検索 | `url`, `selector`, `attribute`, `limit`, `offset` |
 | `evaluate` | 渡した JavaScript をページ上で実行 | `url`, `script`, `format` (result/markdown) |
@@ -91,6 +91,26 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
 ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
+
+#### 普段と違うページの知らせ
+
+`browse`、`semantic_tree`、`query`、`evaluate` は、ページが期待と違うときだけ、本文の前に短い 1 件を足します。本文はそのまま返し、`isError` は付けません。
+
+```json
+{"content":[{"type":"text","text":"status: 500"},{"type":"text","text":"不調です"}]}
+```
+
+| 行 | 意味 |
+|----|------|
+| `status: 500` | 状態番号が 200 以外 |
+| `redirected: <URL>` | 転送されて別の URL に着いた。続きの操作には、元の URL を渡します |
+| `cached: loaded 3m5s ago` | 保持していた内容を返した（`browse` だけ） |
+| `blocked: ...` | ボット対策（Cloudflare、AWS WAF、DataDome、HUMAN）のページが返ってきた |
+| `needs js: ...` | ページの script が動かないと内容がほとんどない。`js: true` で読める見込みがあるか、Uzura では動かせない可能性があるかも示します |
+
+`interact` などでページを移動したときは、`navigated` の結果に `blocked` と `needs js` を足します。
+
+一度開いたページは、同じ URL なら取り直しません。最新の内容が必要なときは、`browse` に `reload: true` を渡します。Cookie は残り、入力途中の値は消えます。フォームの送信結果のページでは、送信をやり直さず、その URL を GET で開きます。
 
 #### ページの script
 

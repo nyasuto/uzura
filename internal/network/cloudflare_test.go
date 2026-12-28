@@ -159,38 +159,3 @@ func TestDetectCloudflareFromHTML(t *testing.T) {
 		})
 	}
 }
-
-func TestDetectCloudflare(t *testing.T) {
-	t.Run("header detection takes priority", func(t *testing.T) {
-		headers := http.Header{"Cf-Mitigated": {"challenge"}}
-		body := `<html><body>Normal content</body></html>`
-		result := DetectCloudflare(headers, 403, body)
-		if !result.Detected {
-			t.Error("expected Detected = true")
-		}
-		if result.Reason != "cf-mitigated header: challenge" {
-			t.Errorf("expected header-based reason, got %q", result.Reason)
-		}
-	})
-
-	t.Run("falls back to HTML detection", func(t *testing.T) {
-		headers := http.Header{"Content-Type": {"text/html"}}
-		body := `<title>Just a moment...</title>`
-		result := DetectCloudflare(headers, 200, body)
-		if !result.Detected {
-			t.Error("expected Detected = true")
-		}
-		if result.Reason != "html contains: just a moment..." {
-			t.Errorf("expected HTML-based reason, got %q", result.Reason)
-		}
-	})
-
-	t.Run("no detection for clean page", func(t *testing.T) {
-		headers := http.Header{"Content-Type": {"text/html"}}
-		body := `<html><body><h1>Welcome</h1></body></html>`
-		result := DetectCloudflare(headers, 200, body)
-		if result.Detected {
-			t.Error("expected Detected = false for clean page")
-		}
-	})
-}

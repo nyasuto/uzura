@@ -166,7 +166,5 @@ func handleQuery(session *PageSession, arguments json.RawMessage) (*ToolCallResu
 		}, nil
 	}
 
-	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: string(data)}},
-	}, nil
+	return contentResult(openNotice(key, p), string(data)), nil
 }

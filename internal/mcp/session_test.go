@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -36,7 +37,10 @@ func TestPageSession_CachesPage(t *testing.T) {
 		t.Fatalf("second call error: %s", result2.Content[0].Text)
 	}
 
-	if result1.Content[0].Text != result2.Content[0].Text {
+	if n := len(result2.Content); n != 2 || !strings.HasPrefix(result2.Content[0].Text, "cached: loaded ") {
+		t.Fatalf("second result is not marked as cached: %+v", result2.Content)
+	}
+	if result1.Content[0].Text != result2.Content[1].Text {
 		t.Error("cached results should be identical")
 	}
 

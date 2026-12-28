@@ -3,13 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/markdown"
-	"github.com/nyasuto/uzura/internal/network"
 )
 
 const browseTimeout = 30 * time.Second
@@ -23,6 +22,7 @@ type BrowseParams struct {
 	Format    string `json:"format,omitempty"`
 	MaxLength int    `json:"max_length,omitempty"`
 	JS        bool   `json:"js,omitempty"`
+	Reload    bool   `json:"reload,omitempty"`
 }
 
 // RegisterBrowseTool registers the browse tool with its handler on the server.
@@ -48,17 +48,13 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	defer cancel()
 
 	key := pageKey{url: params.URL, js: params.JS}
-	p, err := session.GetOrNavigate(ctx, key)
+	cached := !params.Reload && session.GetCached(key) != nil
+	open := session.GetOrNavigate
+	if params.Reload {
+		open = session.Reload
+	}
+	p, err := open(ctx, key)
 	if err != nil {
-		// On timeout, try returning partial result from cache
-		if errors.Is(err, context.DeadlineExceeded) {
-			if cached := session.GetCached(key); cached != nil && cached.Document() != nil {
-				return &ToolCallResult{
-					Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("[partial result - timeout]\n%s",
-						dom.CleanTextContent(cached.Document().DocumentElement()))}},
-				}, nil
-			}
-		}
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("error: %s", err)}},
 			IsError: true,
@@ -73,13 +69,6 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		}, nil
 	}
 
-	// Detect Cloudflare challenge pages.
-	cfResult := network.DetectCloudflare(
-		p.ResponseHeaders(),
-		p.ResponseStatusCode(),
-		dom.Serialize(doc),
-	)
-
 	var output string
 	switch params.Format {
 	case "html":
@@ -87,14 +76,9 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	case "json":
 		output = serializeDocJSON(doc)
 	case "markdown":
-		output = renderMarkdownWithCloudflare(doc, p.URL(), cfResult)
+		output = markdown.RenderWithFallback(doc, p.URL())
 	default: // "text"
 		output = dom.CleanTextContent(doc.DocumentElement())
-	}
-
-	// Prepend Cloudflare warning for non-markdown formats.
-	if cfResult.Detected && params.Format != "markdown" {
-		output = fmt.Sprintf("[cloudflare challenge detected: %s]\n\n%s", cfResult.Reason, output)
 	}
 
 	// Apply default max length if not specified
@@ -106,9 +90,12 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 		output = output[:maxLen] + "\n\n[truncated]"
 	}
 
-	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: output}},
-	}, nil
+	notice := openNotice(key, p)
+	if cached {
+		age := time.Since(p.LoadedAt()).Round(time.Second)
+		notice = strings.TrimSuffix(fmt.Sprintf("cached: loaded %s ago\n%s", age, notice), "\n")
+	}
+	return contentResult(notice, output), nil
 }
 
 func serializeDocJSON(doc *dom.Document) string {
@@ -150,12 +137,4 @@ func docToMap(n dom.Node) map[string]any {
 		m["children"] = kids
 	}
 	return m
-}
-
-func renderMarkdownWithCloudflare(doc *dom.Document, pageURL string, cf *network.CloudflareResult) string {
-	md := markdown.RenderWithFallback(doc, pageURL)
-	if !cf.Detected {
-		return md
-	}
-	return markdown.InjectCloudflareMetadata(md, cf.Reason)
 }

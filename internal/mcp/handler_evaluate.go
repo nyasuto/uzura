@@ -83,8 +83,10 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		}, nil
 	}
 
+	notice := openNotice(key, p)
 	if navigated {
 		session.Moved(key, p)
+		notice = describeNavigation(key, p)
 	}
 
 	// If markdown format requested, regenerate markdown from the post-JS DOM
@@ -97,16 +99,12 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 			}, nil
 		}
 		md := markdown.RenderWithFallback(doc, p.URL())
-		return &ToolCallResult{
-			Content: []ToolContent{{Type: "text", Text: md}},
-		}, nil
+		return contentResult(notice, md), nil
 	}
 
 	text := fmt.Sprintf("%v", val)
 	if navigated {
-		text += "\n" + describeNavigation(key, p)
+		return contentResult("", text+"\n"+notice), nil
 	}
-	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: text}},
-	}, nil
+	return contentResult(notice, text), nil
 }

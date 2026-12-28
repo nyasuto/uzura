@@ -1,0 +1,111 @@
+package mcp
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/js"
+	"github.com/nyasuto/uzura/internal/markdown"
+	"github.com/nyasuto/uzura/internal/network"
+	"github.com/nyasuto/uzura/internal/page"
+)
+
+// maxPlaceholderLength is the length in runes up to which the text of a page
+// that asks for JavaScript is taken for a placeholder.
+const maxPlaceholderLength = 200
+
+// contentResult returns text as the result of a tool. A notice goes before it
+// as an item of its own, so that it cannot be mistaken for page content.
+func contentResult(notice, text string) *ToolCallResult {
+	content := []ToolContent{{Type: "text", Text: text}}
+	if notice != "" {
+		content = []ToolContent{{Type: "text", Text: notice}, content[0]}
+	}
+	return &ToolCallResult{Content: content}
+}
+
+// openNotice tells the caller why the page opened as key may not be what they
+// expect. It is empty, and so costs no tokens, for an ordinary page.
+func openNotice(key pageKey, p *page.Page) string {
+	var lines []string
+	if status := p.ResponseStatusCode(); status != http.StatusOK {
+		lines = append(lines, fmt.Sprintf("status: %d", status))
+	}
+	if u := p.URL(); u != key.url {
+		lines = append(lines, "redirected: "+u)
+	}
+	return strings.Join(append(lines, unreadableReasons(key, p)...), "\n")
+}
+
+// unreadableReasons says what keeps the content of the page from being read.
+func unreadableReasons(key pageKey, p *page.Page) []string {
+	doc := p.Document()
+	if doc == nil {
+		return nil
+	}
+	vendor := network.DetectBotCheck(p.ResponseHeaders(), p.ResponseStatusCode(), func() string {
+		return dom.Serialize(doc)
+	})
+	if vendor != "" {
+		// Such pages also ask for JavaScript, but running it does not help.
+		return []string{fmt.Sprintf("blocked: bot protection (%s) answered instead of the page", vendor)}
+	}
+
+	runnable, module := js.HasPageCode(doc), hasModuleScript(doc)
+	switch {
+	case !runnable && !module:
+	case !key.js && runnable && (isPlaceholder(doc) || asksForScripts(doc)):
+		return []string{"needs js: little content without the page's scripts, try js: true"}
+	case (key.js || !runnable) && isPlaceholder(doc):
+		return []string{"needs js: no content, the page's scripts may need features Uzura lacks (ES modules, fetch)"}
+	}
+	return nil
+}
+
+// isPlaceholder reports whether the page shows nothing, or only that it is
+// loading. A page with links or form controls has something to offer even if
+// it has no text.
+func isPlaceholder(doc *dom.Document) bool {
+	if !markdown.DetectSPA(doc) {
+		return false
+	}
+	if visibleText(doc) != "" {
+		return true
+	}
+	el, err := doc.DocumentElement().QuerySelector(`a[href], button, select, textarea, input:not([type="hidden"])`)
+	return err == nil && el == nil
+}
+
+// asksForScripts reports whether a page with little text says in a <noscript>
+// that it needs JavaScript, like an app that only comes with its header.
+func asksForScripts(doc *dom.Document) bool {
+	if utf8.RuneCountInString(visibleText(doc)) > maxPlaceholderLength {
+		return false
+	}
+	for _, text := range markdown.ExtractNoscriptContent(doc) {
+		if strings.Contains(strings.ToLower(text), "javascript") {
+			return true
+		}
+	}
+	return false
+}
+
+func visibleText(doc *dom.Document) string {
+	body := doc.Body()
+	if body == nil {
+		return ""
+	}
+	return strings.TrimSpace(dom.CleanTextContent(body))
+}
+
+func hasModuleScript(doc *dom.Document) bool {
+	for _, s := range doc.GetElementsByTagName("script") {
+		if strings.EqualFold(strings.TrimSpace(s.GetAttribute("type")), "module") {
+			return true
+		}
+	}
+	return false
+}

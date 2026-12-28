@@ -165,7 +165,8 @@ func describeNavigation(key pageKey, p *page.Page) string {
 	if key.js {
 		js = "\njs: true"
 	}
-	return fmt.Sprintf("navigated: %s%s\nstatus: %d\ntitle: %s", p.URL(), js, p.ResponseStatusCode(), title)
+	lines := []string{fmt.Sprintf("navigated: %s%s\nstatus: %d\ntitle: %s", p.URL(), js, p.ResponseStatusCode(), title)}
+	return strings.Join(append(lines, unreadableReasons(key, p)...), "\n")
 }
 
 // parseNodeSelector parses a "node:N" selector and returns the NodeID.
