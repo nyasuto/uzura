@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/nyasuto/uzura/internal/dom"
+	"github.com/nyasuto/uzura/internal/network"
 	"github.com/nyasuto/uzura/internal/page"
 )
 
@@ -47,7 +48,11 @@ func (ps *PageSession) GetOrNavigate(ctx context.Context, url string) (*page.Pag
 	}
 	ps.mu.Unlock()
 
-	p := page.New(nil)
+	// Cookies let a page keep its login or cart across the links and forms
+	// used in it. Each page has its own jar.
+	p := page.New(&page.Options{
+		Fetcher: network.NewFetcher(&network.FetcherOptions{EnableCookies: true}),
+	})
 	if err := p.Navigate(ctx, url); err != nil {
 		p.Close()
 		return nil, err
@@ -70,6 +75,22 @@ func (ps *PageSession) GetCached(url string) *page.Page {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	return ps.pages[url]
+}
+
+// Moved records that p, so far cached under oldURL, has navigated. It is now
+// found under its new URL, which matters for form results because they cannot
+// be fetched again by URL. Asking for oldURL loads it afresh.
+func (ps *PageSession) Moved(oldURL string, p *page.Page) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	delete(ps.pages, oldURL)
+	newURL := p.URL()
+	if other, ok := ps.pages[newURL]; ok && other != p {
+		other.Close()
+	}
+	ps.pages[newURL] = p
+	// Node IDs may refer to the document that is gone.
+	ps.nodeMap = make(map[int]*dom.Element)
 }
 
 // Close closes all cached pages and clears the cache.

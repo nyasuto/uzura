@@ -107,13 +107,12 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	// Error is ignored since it only fails with incompatible transport settings.
 	_ = http2.ConfigureTransport(transport)
 
-	redirectCount := 0
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			redirectCount++
-			if redirectCount > MaxRedirects {
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			// Count per request chain: the client outlives a single navigation.
+			if len(via) > MaxRedirects {
 				return fmt.Errorf("%w: stopped after %d", uzerr.ErrTooManyRedirects, MaxRedirects)
 			}
 			return nil
@@ -191,7 +190,11 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 }
 
 func (f *Fetcher) doFetch(ctx context.Context, url string, extraHeaders http.Header) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	return f.doRequest(ctx, http.MethodGet, url, http.NoBody, extraHeaders)
+}
+
+func (f *Fetcher) doRequest(ctx context.Context, method, url string, body io.Reader, extraHeaders http.Header) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}

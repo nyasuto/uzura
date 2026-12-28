@@ -1,4 +1,4 @@
-// Package page orchestrates DOM, network, and (future) JS execution
+// Package page orchestrates DOM, network, and JS execution
 // for a single browsing page.
 package page
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -87,6 +88,7 @@ type Page struct {
 	requestInterceptor RequestInterceptor
 	closeObserver      CloseObserver
 	closed             bool
+	disableScripts     bool
 }
 
 // Options configures a Page.
@@ -95,6 +97,9 @@ type Options struct {
 	VMOptions          []js.Option
 	NetworkObserver    NetworkObserver
 	RequestInterceptor RequestInterceptor
+	// DisableScripts turns off the scripts contained in pages. Scripts passed
+	// to the VM by the caller still work.
+	DisableScripts bool
 }
 
 // New creates a new Page with the given options.
@@ -104,6 +109,7 @@ func New(opts *Options) *Page {
 	var vmOpts []js.Option
 	var obs NetworkObserver
 	var intercept RequestInterceptor
+	disableScripts := false
 	if opts != nil {
 		if opts.Fetcher != nil {
 			f = opts.Fetcher
@@ -111,10 +117,14 @@ func New(opts *Options) *Page {
 		vmOpts = opts.VMOptions
 		obs = opts.NetworkObserver
 		intercept = opts.RequestInterceptor
+		disableScripts = opts.DisableScripts
 	}
 	if f == nil {
 		f = network.NewFetcher(nil)
 	}
+	// Page scripts log on their own; stdout belongs to the program's output
+	// (the MCP protocol, for one), so they write to stderr unless told otherwise.
+	vmOpts = append([]js.Option{js.WithWriter(os.Stderr)}, vmOpts...)
 	id := fmt.Sprintf("page-%d", pageIDCounter.Add(1))
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Page{
@@ -125,6 +135,7 @@ func New(opts *Options) *Page {
 		vmOptions:          vmOpts,
 		networkObserver:    obs,
 		requestInterceptor: intercept,
+		disableScripts:     disableScripts,
 	}
 }
 
@@ -247,6 +258,7 @@ func (p *Page) VM() *js.VM {
 		p.vm = js.New(p.vmOptions...)
 		if p.doc != nil {
 			js.BindDocument(p.vm, p.doc)
+			p.vm.SetURL(p.url)
 		}
 	}
 	return p.vm

@@ -85,7 +85,7 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	case "json":
 		output = serializeDocJSON(doc)
 	case "markdown":
-		output = renderMarkdownWithCloudflare(doc, params.URL, cfResult)
+		output = renderMarkdownWithCloudflare(doc, p.URL(), cfResult)
 	default: // "text"
 		output = dom.CleanTextContent(doc.DocumentElement())
 	}

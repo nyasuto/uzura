@@ -8,7 +8,11 @@ import (
 )
 
 func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
+	if obj, ok := b.wrappers[el]; ok {
+		return obj
+	}
 	obj := b.vm.runtime.NewObject()
+	b.wrappers[el] = obj
 
 	// nodeType = 1 (Element) — required for CDP subtype detection.
 	_ = obj.Set("nodeType", 1)
@@ -16,14 +20,6 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 
 	_ = obj.DefineAccessorProperty("tagName", b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 		return b.vm.runtime.ToValue(el.TagName())
-	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-
-	_ = obj.DefineAccessorProperty("id", b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-		return b.vm.runtime.ToValue(el.Id())
-	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-
-	_ = obj.DefineAccessorProperty("className", b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-		return b.vm.runtime.ToValue(el.ClassName())
 	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 
 	_ = obj.DefineAccessorProperty("textContent",
@@ -120,33 +116,7 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 		return goja.Undefined()
 	})
 
-	// value property for form elements (input, textarea, select).
-	// Backed by the DOM "value" attribute for persistence across wrapElement calls.
-	_ = obj.DefineAccessorProperty("value",
-		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.vm.runtime.ToValue(el.GetAttribute("value"))
-		}),
-		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-			el.SetAttribute("value", call.Argument(0).String())
-			return goja.Undefined()
-		}),
-		goja.FLAG_FALSE, goja.FLAG_TRUE)
-
-	// checked property for checkbox/radio inputs.
-	_ = obj.DefineAccessorProperty("checked",
-		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-			return b.vm.runtime.ToValue(el.HasAttribute("checked"))
-		}),
-		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
-			if call.Argument(0).ToBoolean() {
-				el.SetAttribute("checked", "")
-			} else {
-				el.RemoveAttribute("checked")
-			}
-			return goja.Undefined()
-		}),
-		goja.FLAG_FALSE, goja.FLAG_TRUE)
-
+	b.addFormProperties(obj, el)
 	b.addNodeMethods(obj, el)
 	b.addClassListProperty(obj, el)
 	b.addDatasetProperty(obj, el)
@@ -208,12 +178,14 @@ func (b *docBinder) addNodeMethods(obj *goja.Object, node dom.Node) {
 
 	_ = obj.Set("appendChild", func(call goja.FunctionCall) goja.Value {
 		child := b.unwrapNode(call.Argument(0))
+		b.checkInsertable(node, child)
 		node.AppendChild(child)
 		return call.Argument(0)
 	})
 
 	_ = obj.Set("removeChild", func(call goja.FunctionCall) goja.Value {
 		child := b.unwrapNode(call.Argument(0))
+		b.checkChild(node, child)
 		node.RemoveChild(child)
 		return call.Argument(0)
 	})
@@ -223,6 +195,11 @@ func (b *docBinder) addNodeMethods(obj *goja.Object, node dom.Node) {
 		var refChild dom.Node
 		if !goja.IsNull(call.Argument(1)) && !goja.IsUndefined(call.Argument(1)) {
 			refChild = b.unwrapNode(call.Argument(1))
+			b.checkChild(node, refChild)
+		}
+		b.checkInsertable(node, newChild)
+		if newChild == refChild {
+			return call.Argument(0)
 		}
 		node.InsertBefore(newChild, refChild)
 		return call.Argument(0)
@@ -231,9 +208,28 @@ func (b *docBinder) addNodeMethods(obj *goja.Object, node dom.Node) {
 	_ = obj.Set("replaceChild", func(call goja.FunctionCall) goja.Value {
 		newChild := b.unwrapNode(call.Argument(0))
 		oldChild := b.unwrapNode(call.Argument(1))
+		b.checkChild(node, oldChild)
+		b.checkInsertable(node, newChild)
+		if newChild == oldChild {
+			return call.Argument(1)
+		}
 		node.ReplaceChild(newChild, oldChild)
 		return call.Argument(1)
 	})
+}
+
+// checkInsertable throws when inserting child under parent would make a cycle.
+func (b *docBinder) checkInsertable(parent, child dom.Node) {
+	if child.Contains(parent) {
+		panic(b.vm.runtime.NewTypeError("HierarchyRequestError: a node cannot be inserted into itself or its descendant"))
+	}
+}
+
+// checkChild throws when child is not a child of parent.
+func (b *docBinder) checkChild(parent, child dom.Node) {
+	if child.ParentNode() != parent {
+		panic(b.vm.runtime.NewTypeError("NotFoundError: the node is not a child of this node"))
+	}
 }
 
 func (b *docBinder) addClassListProperty(obj *goja.Object, el *dom.Element) {
@@ -282,6 +278,9 @@ func (b *docBinder) wrapNode(n dom.Node) goja.Value {
 	case *dom.Text:
 		return b.wrapTextNode(v)
 	case *dom.Document:
+		if v == b.window {
+			return b.vm.runtime.GlobalObject()
+		}
 		return b.vm.runtime.Get("document")
 	case *dom.DocumentFragment:
 		return b.wrapFragment(v)

@@ -72,13 +72,16 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 		}, nil
 	}
 
-	vm := p.VM()
-	val, evalErr := vm.Eval(params.Script)
+	val, navigated, evalErr := p.Evaluate(ctx, params.Script)
 	if evalErr != nil {
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("js error: %s", evalErr)}},
 			IsError: true,
 		}, nil
+	}
+
+	if navigated {
+		session.Moved(params.URL, p)
 	}
 
 	// If markdown format requested, regenerate markdown from the post-JS DOM
@@ -90,13 +93,17 @@ func handleEvaluate(session *PageSession, arguments json.RawMessage) (*ToolCallR
 				IsError: true,
 			}, nil
 		}
-		md := markdown.RenderWithFallback(doc, params.URL)
+		md := markdown.RenderWithFallback(doc, p.URL())
 		return &ToolCallResult{
 			Content: []ToolContent{{Type: "text", Text: md}},
 		}, nil
 	}
 
+	text := fmt.Sprintf("%v", val)
+	if navigated {
+		text += "\n" + describeNavigation(p)
+	}
 	return &ToolCallResult{
-		Content: []ToolContent{{Type: "text", Text: fmt.Sprintf("%v", val)}},
+		Content: []ToolContent{{Type: "text", Text: text}},
 	}, nil
 }
