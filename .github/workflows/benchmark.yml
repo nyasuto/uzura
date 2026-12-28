@@ -1,0 +1,128 @@
+name: Benchmark
+
+# Separate from ci.yml so that benchmarks never hold up tests: PR and main
+# runs start in parallel with them, and a long run on main does not queue the
+# tests of the next merge. Not a required check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    # Only changes that can affect the numbers. A Go upgrade is not one of
+    # them, because base and head are both built with the PR's Go version.
+    paths:
+      - "**.go"
+      - go.mod
+      - go.sum
+      - .github/workflows/benchmark.yml
+
+permissions:
+  contents: read
+
+# Cancel superseded PR runs, but measure every commit on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Full suite, kept as an artifact for each commit on main.
+  benchmark:
+    name: Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: .github/go-version
+          check-latest: true
+
+      - name: Run benchmarks
+        run: go test ./internal/bench/ -bench=. -benchmem -count=6 > benchmark.txt
+
+      - name: Generate Markdown report
+        run: bash scripts/bench-report.sh benchmark.txt
+
+      - name: Generate HTML report
+        run: bash scripts/bench-visualize.sh benchmark.txt bench-report.html
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-${{ github.sha }}
+          path: |
+            benchmark.txt
+            bench-report.html
+          retention-days: 90
+
+  # Quick comparison of the main benchmarks against the target branch.
+  benchmark-pr:
+    name: Benchmark (PR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      # golang.org/x/perf has no semver tags; pin the latest pseudo-version.
+      BENCHSTAT_VERSION: v0.0.0-20260709024250-82a0b07e230d
+      # New BenchmarkPageLoad_* benchmarks are picked up automatically.
+      BENCH: ^Benchmark(PageLoad_.*|DOM_QuerySelectorAll|Selector_Descendant|JS_DOMQuery|JS_ScriptExecution|Memory_Parse1000)$
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history so the merge-base with the target branch is reachable.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: .github/go-version
+          check-latest: true
+
+      - name: Build benchmarks (base and head)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          git checkout "$(git merge-base "origin/$BASE_REF" HEAD)"
+          go test -c -o "$RUNNER_TEMP/base.test" ./internal/bench/
+          git checkout "$HEAD_SHA"
+          go test -c -o "$RUNNER_TEMP/head.test" ./internal/bench/
+
+      # Alternate base and head so that a drift in machine speed hits both.
+      # benchstat needs at least 6 samples per side for a 95% confidence interval.
+      - name: Run benchmarks
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            for side in base head; do
+              "$RUNNER_TEMP/$side.test" -test.run='^$' -test.bench="$BENCH" \
+                -test.benchmem -test.benchtime=0.3s >> "$side.txt"
+            done
+          done
+
+      - name: Compare with benchstat
+        id: bench
+        run: |
+          {
+            echo 'report<<BENCHSTAT_EOF'
+            # Keep benchstat warnings (stderr) but drop "go: downloading" noise.
+            go run "golang.org/x/perf/cmd/benchstat@$BENCHSTAT_VERSION" base.txt head.txt 2>&1 | grep -v '^go: '
+            echo 'BENCHSTAT_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Comment on PR
+        uses: marocchino/sticky-pull-request-comment@v4
+        with:
+          header: benchmark
+          message: |
+            ## Benchmark Diff (base vs PR)
+
+            ```
+            ${{ steps.bench.outputs.report }}
+            ```
+
+            <sub>How to read: negative % = faster/less memory in this PR. `~` means no statistically significant difference; `geomean` is the geometric mean across the benchmarks. Main benchmarks only, with short runs; the full suite runs on `main` after merge. Commit: ${{ github.sha }}</sub>
