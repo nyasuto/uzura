@@ -2,11 +2,10 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,31 +16,41 @@ import (
 // It sees every request of its client, so redirects, scripts and resource hints
 // obey the rules as well as the page itself.
 type robotsTransport struct {
-	next      http.RoundTripper
-	client    *http.Client // fetches robots.txt itself, over next
-	userAgent string
+	next   http.RoundTripper
+	client *http.Client // fetches robots.txt itself, over next
 
-	mu    sync.Mutex
-	rules map[string]robotsRules // by origin; empty rules allow everything
+	mu    sync.Mutex // guards the map only, never held while fetching
+	sites map[string]*robotsSite
 }
 
-func newRobotsTransport(next http.RoundTripper, userAgent string, timeout time.Duration) *robotsTransport {
+// robotsSite is the robots.txt of one origin. lock holds a value while a
+// request fetches or reads the rules; unlike a mutex it can be waited for with a
+// deadline.
+type robotsSite struct {
+	lock    chan struct{}
+	fetched bool
+	rules   robotsRules
+	failed  error // a robotsStatusError, see fetchRules
+}
+
+// robotsStatusError is the status of a robots.txt that the server failed to
+// serve.
+type robotsStatusError int
+
+func (e robotsStatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
+
+func newRobotsTransport(next http.RoundTripper, timeout time.Duration) *robotsTransport {
 	return &robotsTransport{
-		next:      next,
-		client:    &http.Client{Transport: next, Timeout: timeout},
-		userAgent: userAgent,
-		rules:     make(map[string]robotsRules),
+		next:   next,
+		client: &http.Client{Transport: next, Timeout: timeout},
+		sites:  make(map[string]*robotsSite),
 	}
 }
 
-// RoundTrip implements http.RoundTripper. The error for a refused request is
+// RoundTrip implements http.RoundTripper. The error for a disallowed request is
 // ErrRobotsDisallowed.
 func (t *robotsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	rules, err := t.rulesFor(req.Context(), req.URL.Scheme+"://"+req.URL.Host)
-	if err == nil && !rules.allow(t.userAgent, req.URL) {
-		err = fmt.Errorf("%w: %s", uzerr.ErrRobotsDisallowed, req.URL)
-	}
-	if err != nil {
+	if err := t.check(req); err != nil {
 		if req.Body != nil {
 			req.Body.Close() // a RoundTripper must, also on errors
 		}
@@ -50,163 +59,73 @@ func (t *robotsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.next.RoundTrip(req)
 }
 
-// rulesFor returns the rules of origin. A robots.txt that is missing or cannot
-// be fetched allows everything. The lock is held while fetching, so that the
-// scripts of a page do not each ask for the same file.
-func (t *robotsTransport) rulesFor(ctx context.Context, origin string) (robotsRules, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if rules, ok := t.rules[origin]; ok {
-		return rules, nil
+func (t *robotsTransport) check(req *http.Request) error {
+	userAgent := req.Header.Get("User-Agent")
+	rules, err := t.rulesFor(req.Context(), req.URL.Scheme+"://"+req.URL.Host, userAgent)
+	if err != nil {
+		return err
 	}
-	body, err := t.fetchRobots(ctx, origin+"/robots.txt")
-	if ctx.Err() != nil {
-		return nil, ctx.Err() // says nothing about the site, so it is not kept
+	if !rules.allow(userAgent, req.URL) {
+		return fmt.Errorf("%w: %s", uzerr.ErrRobotsDisallowed, req.URL)
 	}
-	var rules robotsRules
-	if err == nil {
-		rules = parseRobots(body)
-	}
-	t.rules[origin] = rules
-	return rules, nil
+	return nil
 }
 
-func (t *robotsTransport) fetchRobots(ctx context.Context, robotsURL string) (string, error) {
+// rulesFor returns the rules of origin. The server is asked until it answers,
+// and requests to the same origin wait for that. An answer is kept even if it is
+// a failure, so that the scripts of a page do not ask an overloaded server one
+// after the other. If there is no answer, the next request tries again.
+func (t *robotsTransport) rulesFor(ctx context.Context, origin, userAgent string) (robotsRules, error) {
+	t.mu.Lock()
+	site := t.sites[origin]
+	if site == nil {
+		site = &robotsSite{lock: make(chan struct{}, 1)}
+		t.sites[origin] = site
+	}
+	t.mu.Unlock()
+
+	select {
+	case site.lock <- struct{}{}:
+		defer func() { <-site.lock }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if !site.fetched {
+		rules, err := t.fetchRules(ctx, origin+"/robots.txt", userAgent)
+		if err != nil {
+			err = fmt.Errorf("reading robots.txt first: %w", err)
+		}
+		if status := robotsStatusError(0); err != nil && !errors.As(err, &status) {
+			return nil, err
+		}
+		site.rules, site.failed, site.fetched = rules, err, true
+	}
+	return site.rules, site.failed
+}
+
+// fetchRules returns an error if the server fails or cannot be reached: what it
+// disallows is unknown then, so nothing may be requested. A 4xx answer means
+// that there are no rules (RFC 9309, sections 2.3.1.3 and 2.3.1.4).
+func (t *robotsTransport) fetchRules(ctx context.Context, robotsURL, userAgent string) (robotsRules, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, http.NoBody)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	req.Header.Set("User-Agent", t.userAgent)
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	switch {
+	case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		return nil, nil
+	case resp.StatusCode != http.StatusOK:
+		return nil, robotsStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRobotsSize))
-	return string(body), err
-}
-
-// robotsRules are the groups of a robots.txt, as defined by RFC 9309.
-type robotsRules []robotsGroup
-
-type robotsGroup struct {
-	agents []string
-	rules  []robotsRule
-}
-
-type robotsRule struct {
-	allow   bool
-	pattern string // unescaped, may contain * and a final $
-}
-
-func parseRobots(text string) robotsRules {
-	var groups robotsRules
-	inAgents := false // whether the line before named an agent, too
-	for line := range strings.Lines(text) {
-		line, _, _ = strings.Cut(line, "#")
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		key = strings.ToLower(strings.TrimSpace(key))
-		switch key {
-		case "user-agent":
-			if !inAgents {
-				groups = append(groups, robotsGroup{})
-			}
-			g := &groups[len(groups)-1]
-			g.agents = append(g.agents, value)
-			inAgents = true
-		case "allow", "disallow":
-			inAgents = false
-			// An empty pattern matches nothing.
-			if len(groups) > 0 && value != "" {
-				g := &groups[len(groups)-1]
-				g.rules = append(g.rules, robotsRule{key == "allow", unescapePath(value)})
-			}
-		}
+	if err != nil {
+		return nil, err
 	}
-	return groups
-}
-
-// allow reports whether userAgent may request u. The longest matching pattern
-// decides, and an allow rule wins over a disallow rule of the same length.
-func (r robotsRules) allow(userAgent string, u *url.URL) bool {
-	target := u.EscapedPath()
-	if target == "" {
-		target = "/"
-	}
-	if u.RawQuery != "" {
-		target += "?" + u.RawQuery
-	}
-	target = unescapePath(target)
-
-	allowed, longest := true, -1
-	for _, rule := range r.rulesOf(userAgent) {
-		if n := len(rule.pattern); (n > longest || n == longest && rule.allow) && matchRobots(rule.pattern, target) {
-			allowed, longest = rule.allow, n
-		}
-	}
-	return allowed
-}
-
-// rulesOf returns the rules of every group that names userAgent, or those for
-// "*" if there is none. Only the name before the version counts.
-func (r robotsRules) rulesOf(userAgent string) []robotsRule {
-	name, _, _ := strings.Cut(userAgent, "/")
-	var own, other []robotsRule
-	named := false
-	for _, g := range r {
-		for _, agent := range g.agents {
-			switch {
-			case strings.EqualFold(agent, name):
-				named = true
-				own = append(own, g.rules...)
-			case agent == "*":
-				other = append(other, g.rules...)
-			}
-		}
-	}
-	if named {
-		return own
-	}
-	return other
-}
-
-// matchRobots reports whether target starts with pattern, in which * stands for
-// any text and a final $ for the end of target.
-func matchRobots(pattern, target string) bool {
-	pattern, toEnd := strings.CutSuffix(pattern, "$")
-	first, rest, wildcard := strings.Cut(pattern, "*")
-	target, ok := strings.CutPrefix(target, first)
-	if !ok || !wildcard {
-		return ok && (!toEnd || target == "")
-	}
-	parts := strings.Split(rest, "*")
-	if toEnd {
-		last := parts[len(parts)-1]
-		if target, ok = strings.CutSuffix(target, last); !ok {
-			return false
-		}
-		parts = parts[:len(parts)-1]
-	}
-	for _, part := range parts {
-		if _, target, ok = strings.Cut(target, part); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// unescapePath decodes percent-encoding, so that both ways to write a character
-// compare as equal. It returns s unchanged if it is not valid.
-func unescapePath(s string) string {
-	if decoded, err := url.PathUnescape(s); err == nil {
-		return decoded
-	}
-	return s
+	return parseRobots(string(body)), nil
 }
