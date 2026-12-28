@@ -173,3 +173,31 @@ func TestMultipartForm(t *testing.T) {
 		}
 	}
 }
+
+func TestFillOnlyFields(t *testing.T) {
+	tests := []struct {
+		body string
+		want error
+	}{
+		{`<input>`, nil},
+		{`<input type="date">`, nil},
+		{`<textarea></textarea>`, nil},
+		{`<select><option>new</option></select>`, nil},
+		{`<input type="checkbox" value="old">`, ErrNotFillable},
+		{`<input type="submit" value="old">`, ErrNotFillable},
+		{`<button value="old">b</button>`, ErrNotFillable},
+		{`<p>text</p>`, ErrNotFillable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.body, func(t *testing.T) {
+			vm, doc, _ := newTestPage(t, tt.body)
+			el := mustFind(t, doc, "body > *")
+			if err := vm.Fill(context.Background(), el, "new"); !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if tt.want != nil && el.GetAttribute("value") == "new" {
+				t.Error("the value changed all the same")
+			}
+		})
+	}
+}

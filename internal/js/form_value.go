@@ -63,6 +63,22 @@ func inputType(el *dom.Element) string {
 	return "text"
 }
 
+// isFillable reports whether a user can give el a value. The value of a checkbox
+// or a button is up to the page: it is what the form sends if it is used.
+func isFillable(el *dom.Element) bool {
+	switch el.LocalName() {
+	case "select", "textarea":
+		return true
+	case "input":
+		switch inputType(el) {
+		case "checkbox", "radio", "file", "submit", "image", "reset", "button":
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 func setBoolAttribute(el *dom.Element, name string, on bool) {
 	if on {
 		el.SetAttribute(name, "")
