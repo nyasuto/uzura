@@ -50,17 +50,18 @@ func (p *Page) Run(ctx context.Context, settle time.Duration, action func(*js.VM
 
 func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*js.VM) error) (nav *js.Navigation, err error) {
 	err = p.WithVM(func(vm *js.VM) error {
-		if actionErr := action(vm); actionErr != nil {
-			vm.TakeNavigation() // a failed action must not navigate later
-			return actionErr
+		actionErr := action(vm)
+		if actionErr == nil {
+			actionErr = vm.RunTimers(ctx, settle)
 		}
-		if timerErr := vm.RunTimers(ctx, settle); timerErr != nil {
-			return timerErr
-		}
+		// Taken in any case: a failed action must not navigate later.
 		nav = vm.TakeNavigation()
-		return nil
+		return actionErr
 	})
-	return nav, err
+	if err != nil {
+		return nil, err
+	}
+	return nav, nil
 }
 
 // WithVM gives fn exclusive use of the VM, without the consequences that Run

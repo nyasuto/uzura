@@ -32,32 +32,51 @@ type document struct {
 	loaderID string // ID of the request that fetched it
 	body     []byte
 	url      string
-	headers  http.Header
-	status   int
-	mimeType string
-	mocked   bool // supplied by an interceptor, not by the network
-	private  bool // came from a private address
+	// responseURL is where the response came from. It differs from url if an
+	// interceptor sent the request elsewhere.
+	responseURL string
+	headers     http.Header
+	status      int
+	mimeType    string
+	mocked      bool // supplied by an interceptor, not by the network
+	private     bool // came from a private address
 }
 
 // navigate loads nav and the navigations that page scripts chain to it. It
-// reports whether the page moved: a script that tries to leave for an address
-// it may not reach has no effect.
+// reports whether the page moved. Once the first document is there, the
+// request has been answered, and repeating it could submit a form twice. So a
+// script that then leads nowhere does not make it fail; the page stays at the
+// last document that did load, and StrandedBy tells why.
 func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
 	for hops := 0; ; hops++ {
+		if hops > maxClientRedirects {
+			p.strand(fmt.Errorf("navigate %s: %w: scripts kept navigating", nav.URL, uzerr.ErrTooManyRedirects))
+			return true, nil
+		}
 		next, err := p.load(ctx, nav, initiator)
-		if nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress) {
-			p.VM().ReportError(err)
-			return hops > 0, nil
+		if err != nil {
+			moved = hops > 0
+			offLimits := nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress)
+			if errors.Is(err, ErrPageClosed) || !moved && !offLimits {
+				return moved, err
+			}
+			p.strand(err)
+			return moved, nil
 		}
-		if err != nil || next == nil {
-			return err == nil, err
-		}
-		if hops == maxClientRedirects {
-			return true, fmt.Errorf("navigate %s: %w: scripts kept navigating", next.URL, uzerr.ErrTooManyRedirects)
+		if next == nil {
+			return true, nil
 		}
 		initiator = p.URL()
 		nav = next
 	}
+}
+
+// strand records that the current document wanted to go on but could not.
+func (p *Page) strand(err error) {
+	p.VM().ReportError(err)
+	p.mu.Lock()
+	p.strandedBy = err
+	p.mu.Unlock()
 }
 
 // install parses d, runs its scripts if they are enabled and publishes the result as the current
@@ -100,6 +119,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respHeaders = d.headers
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
+	p.strandedBy = nil
 	p.mu.Unlock()
 
 	// Fire background resource hint requests to mimic browser behavior.
@@ -122,9 +142,12 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 
 	loader := func(ctx context.Context, url string) (string, error) {
 		if f := fetches.byURL[url]; f != nil {
-			return f.wait(ctx)
+			if src, err := f.wait(ctx); !errors.Is(err, errNotPrefetched) {
+				return src, err
+			}
 		}
-		// An earlier script changed the src or the base URL.
+		// Too much was waiting already, or an earlier script changed the src or
+		// the base URL.
 		return p.fetchScript(ctx, url, d)
 	}
 	err := vm.LoadScripts(ctx, loader)

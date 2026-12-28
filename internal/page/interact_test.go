@@ -2,7 +2,6 @@ package page
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nyasuto/uzura/internal/dom"
-	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/network"
 )
 
@@ -105,14 +103,10 @@ func TestScriptNavigation(t *testing.T) {
 	srv := serveHTML(map[string]string{
 		"/start": `<script>location.replace("/end")</script>`,
 		"/end":   `<title>End</title>`,
-		"/loop":  `<script>location.reload()</script>`,
 	})
 	defer srv.Close()
 	if p := open(t, srv.URL+"/start"); p.URL() != srv.URL+"/end" {
 		t.Errorf("URL = %s", p.URL())
-	}
-	if err := newPage().Navigate(context.Background(), srv.URL+"/loop"); !errors.Is(err, uzerr.ErrTooManyRedirects) {
-		t.Errorf("reload loop: err = %v", err)
 	}
 }
 

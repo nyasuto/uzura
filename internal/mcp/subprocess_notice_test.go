@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -107,6 +108,35 @@ func TestSubprocess_Notice(t *testing.T) {
 			t.Errorf("%d items: %+v", n, result.Content)
 		}
 	})
+}
+
+// TestSubprocess_ScriptsLeadNowhere checks that a form that was sent is not
+// reported as failed because the script of the result page is. The caller would
+// send it again.
+func TestSubprocess_ScriptsLeadNowhere(t *testing.T) {
+	var orders atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<form method="post" action="/order"><button>buy</button></form>`)
+	})
+	mux.HandleFunc("/order", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `<title>order %d</title><p>thank you</p><script>location.href = "/dead"</script>`, orders.Add(1))
+	})
+	mux.HandleFunc("/dead", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	p := startMCP(t)
+	p.initialize(t)
+	notice := "not followed: the page's scripts tried to go on to " + ts.URL + "/dead: EOF"
+	click := p.callTool(t, "interact", map[string]any{"url": ts.URL + "/", "js": true, "selector": "button", "action": "click"})
+	if want := "clicked\nnavigated: " + ts.URL + "/order\njs: true\nstatus: 200\ntitle: order 1\n" + notice; click.IsError || click.Text() != want {
+		t.Errorf("interact: %q, want %q", click.Text(), want)
+	}
+	c := p.callTool(t, "browse", map[string]any{"url": ts.URL + "/order", "js": true}).Content
+	if len(c) != 2 || !strings.HasSuffix(c[0].Text, "\n"+notice) || !strings.Contains(c[1].Text, "thank you") || orders.Load() != 1 {
+		t.Errorf("browse: %+v, %d orders", c, orders.Load())
+	}
 }
 
 // TestSubprocess_NoticeAfterNavigation checks that a link to an unreadable page

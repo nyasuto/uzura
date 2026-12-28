@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -36,7 +38,27 @@ func openNotice(ref PageRef, p *heldPage) string {
 	if u := p.URL(); ref.URL != "" && u != ref.URL {
 		lines = append(lines, "redirected: "+u)
 	}
-	return strings.Join(append(lines, unreadableReasons(p)...), "\n")
+	return strings.Join(append(lines, documentNotices(p)...), "\n")
+}
+
+// documentNotices says what is unusual about the current document of p,
+// however the caller got there.
+func documentNotices(p *heldPage) []string {
+	var lines []string
+	if err := p.StrandedBy(); err != nil {
+		lines = append(lines, "not followed: the page's scripts tried to go on to "+briefly(err))
+	}
+	return append(lines, unreadableReasons(p)...)
+}
+
+// briefly names the URL of a failed request once. The full error repeats it at
+// every step that it passed through.
+func briefly(err error) string {
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return failed.URL + ": " + failed.Err.Error()
+	}
+	return err.Error()
 }
 
 // unreadableReasons says what keeps the content of the page from being read.

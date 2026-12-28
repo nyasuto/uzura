@@ -2,6 +2,7 @@ package page
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,209 +25,212 @@ func (p *Page) Navigate(ctx context.Context, url string) error {
 // of the page that caused the request, or "" when the caller asked for it.
 // It returns the navigation requested by the scripts of the new document.
 func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (*js.Navigation, error) {
-	url := nav.URL
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return nil, ErrPageClosed
 	}
 	pageCtx := p.ctx
-	interceptor := p.requestInterceptor
 	p.mu.Unlock()
 
 	// Merge caller context with page context: canceled if either is done.
-	mergedCtx, mergedCancel := mergeContexts(ctx, pageCtx)
-	defer mergedCancel()
-	ctx = mergedCtx
+	ctx, cancel := mergeContexts(ctx, pageCtx)
+	defer cancel()
 
 	reqID := fmt.Sprintf("req-%d", requestCounter.Add(1))
-	now := nowFunc()
-
 	p.emit(NetworkEvent{
 		Type:      NetworkRequestWillBeSent,
 		RequestID: reqID,
-		URL:       url,
+		URL:       nav.URL,
 		Method:    nav.Method,
 		Timestamp: now(),
 	})
-
-	fetchURL := url
-	headerOverrides := p.navigationHeaders(nav, initiator)
-
-	// Request interception hook.
-	if interceptor != nil {
-		result, iErr := interceptor(ctx, InterceptedRequest{
+	d, err := p.fetchDocument(ctx, reqID, nav, initiator)
+	if err != nil {
+		p.emit(NetworkEvent{
+			Type:      NetworkLoadingFailed,
 			RequestID: reqID,
-			URL:       url,
-			Method:    nav.Method,
-			Stage:     StageRequest,
+			URL:       nav.URL,
+			Timestamp: now(),
+			ErrorText: failureText(err),
 		})
-		if iErr != nil {
-			p.emitFailed(reqID, url, now(), iErr.Error())
-			return nil, fmt.Errorf("navigate %s: intercept: %w", url, iErr)
+		return nil, fmt.Errorf("navigate %s: %w", nav.URL, err)
+	}
+	p.emit(NetworkEvent{
+		Type:        NetworkResponseReceived,
+		RequestID:   reqID,
+		URL:         d.responseURL,
+		Timestamp:   now(),
+		StatusCode:  d.status,
+		StatusText:  http.StatusText(d.status),
+		MimeType:    d.mimeType,
+		RespHeaders: d.headers,
+	})
+	p.emit(NetworkEvent{
+		Type:              NetworkLoadingFinished,
+		RequestID:         reqID,
+		Timestamp:         now(),
+		EncodedDataLength: int64(len(d.body)),
+		Body:              d.body,
+	})
+	return p.install(ctx, d)
+}
+
+// blockedError is the failure of a request that an interceptor rejected.
+type blockedError struct{ reason string }
+
+func (e *blockedError) Error() string { return fmt.Sprintf("blocked by client (%s)", e.reason) }
+
+// failureText returns the text of the event for a failed request. A client
+// that blocked it gets back its own reason.
+func failureText(err error) string {
+	var blocked *blockedError
+	if errors.As(err, &blocked) {
+		return blocked.reason
+	}
+	return err.Error()
+}
+
+// fetchDocument gets the document for nav from the network or from the request
+// interceptor. It emits no events, so that load reports every outcome.
+func (p *Page) fetchDocument(ctx context.Context, reqID string, nav *js.Navigation, initiator string) (*document, error) {
+	target := nav.URL
+	headers := p.navigationHeaders(nav, initiator)
+
+	result, err := p.intercept(ctx, InterceptedRequest{
+		RequestID: reqID,
+		URL:       nav.URL,
+		Method:    nav.Method,
+		Stage:     StageRequest,
+	})
+	if err != nil {
+		return nil, err
+	}
+	switch result.Action {
+	case InterceptFulfill:
+		// No server is involved, so the page counts as a public one.
+		return fulfilledDocument(reqID, nav.URL, result, false), nil
+	case InterceptContinue:
+		if result.URL != "" {
+			target = result.URL
 		}
-		if result != nil {
-			switch result.Action {
-			case InterceptFail:
-				reason := result.ErrorReason
-				if reason == "" {
-					reason = "BlockedByClient"
-				}
-				p.emitFailed(reqID, url, now(), reason)
-				return nil, fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
-			case InterceptFulfill:
-				return p.handleFulfill(ctx, reqID, url, now, result)
-			case InterceptContinue:
-				if result.URL != "" {
-					fetchURL = result.URL
-				}
-				if result.Headers != nil {
-					// Merge interceptor headers with Referer (interceptor wins on conflict).
-					if headerOverrides == nil {
-						headerOverrides = make(http.Header)
-					}
-					for k, vals := range result.Headers {
-						headerOverrides[k] = vals
-					}
-				}
-			}
+		if headers == nil && result.Headers != nil {
+			headers = make(http.Header)
+		}
+		for k, vals := range result.Headers { // the interceptor wins
+			headers[k] = vals
 		}
 	}
 
-	resp, private, err := p.send(ctx, nav, fetchURL, headerOverrides)
+	resp, private, err := p.send(ctx, nav, target, headers)
 	if err != nil {
-		p.emitFailed(reqID, url, now(), err.Error())
-		return nil, fmt.Errorf("navigate %s: %w", url, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 
-	statusCode := resp.StatusCode
-	respHeaders := resp.Header
-	respURL := resp.Request.URL.String()
-	docURL := url
+	d := &document{
+		loaderID:    reqID,
+		url:         nav.URL,
+		responseURL: resp.Request.URL.String(),
+		headers:     resp.Header,
+		status:      resp.StatusCode,
+		mimeType:    mimeFromHeader(resp.Header),
+		private:     private,
+	}
 	if resp.Request.Response != nil { // redirected
-		docURL = respURL
+		d.url = d.responseURL
 	}
-	mimeType := mimeFromHeader(resp.Header)
-
-	if decompErr := network.DecompressResponse(resp); decompErr != nil {
-		return nil, fmt.Errorf("navigate decompress %s: %w", url, decompErr)
+	if d.body, err = readBody(resp); err != nil {
+		return nil, err
 	}
 
+	result, err = p.intercept(ctx, InterceptedRequest{
+		RequestID:       reqID,
+		URL:             target,
+		Method:          nav.Method,
+		Stage:           StageResponse,
+		StatusCode:      d.status,
+		ResponseHeaders: d.headers,
+		Body:            d.body,
+	})
+	if err != nil {
+		return nil, err
+	}
+	switch result.Action {
+	case InterceptFulfill:
+		return fulfilledDocument(reqID, nav.URL, result, private), nil
+	case InterceptContinue:
+		if result.RespStatusCode > 0 {
+			d.status = result.RespStatusCode
+		}
+		for k, v := range result.RespHeaders {
+			d.headers.Set(k, v)
+		}
+	}
+	return d, nil
+}
+
+// intercept asks the request interceptor, if there is one, what to do with req.
+// The result is never nil; a request that it rejects is an error.
+func (p *Page) intercept(ctx context.Context, req InterceptedRequest) (*InterceptResult, error) {
+	p.mu.Lock()
+	interceptor := p.requestInterceptor
+	p.mu.Unlock()
+	if interceptor == nil {
+		return &InterceptResult{Action: InterceptContinue}, nil
+	}
+	result, err := interceptor(ctx, req)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("intercept: %w", err)
+	case result == nil:
+		return &InterceptResult{Action: InterceptContinue}, nil
+	case result.Action == InterceptFail:
+		reason := result.ErrorReason
+		if reason == "" {
+			reason = "BlockedByClient"
+		}
+		return nil, &blockedError{reason}
+	}
+	return result, nil
+}
+
+func readBody(resp *http.Response) ([]byte, error) {
+	if err := network.DecompressResponse(resp); err != nil {
+		return nil, fmt.Errorf("decompress: %w", err)
+	}
 	reader, err := network.DecodeResponse(resp)
 	if err != nil {
-		return nil, fmt.Errorf("navigate decode %s: %w", url, err)
+		return nil, fmt.Errorf("decode: %w", err)
 	}
-	bodyBytes, err := io.ReadAll(reader)
+	body, err := io.ReadAll(reader)
 	if err != nil {
-		return nil, fmt.Errorf("navigate read %s: %w", url, err)
+		return nil, fmt.Errorf("read: %w", err)
 	}
-
-	// Response-stage interception.
-	if interceptor != nil {
-		result, iErr := interceptor(ctx, InterceptedRequest{
-			RequestID:       reqID,
-			URL:             fetchURL,
-			Method:          nav.Method,
-			Stage:           StageResponse,
-			StatusCode:      statusCode,
-			ResponseHeaders: respHeaders,
-			Body:            bodyBytes,
-		})
-		if iErr != nil {
-			p.emitFailed(reqID, url, now(), iErr.Error())
-			return nil, fmt.Errorf("navigate %s: response intercept: %w", url, iErr)
-		}
-		if result != nil {
-			switch result.Action {
-			case InterceptFail:
-				reason := result.ErrorReason
-				if reason == "" {
-					reason = "BlockedByClient"
-				}
-				p.emitFailed(reqID, url, now(), reason)
-				return nil, fmt.Errorf("navigate %s: blocked by client (%s)", url, reason)
-			case InterceptFulfill:
-				return p.handleFulfill(ctx, reqID, url, now, result)
-			case InterceptContinue:
-				if result.RespStatusCode > 0 {
-					statusCode = result.RespStatusCode
-				}
-				if result.RespHeaders != nil {
-					for k, v := range result.RespHeaders {
-						respHeaders.Set(k, v)
-					}
-				}
-			}
-		}
-	}
-
-	p.emit(NetworkEvent{
-		Type:        NetworkResponseReceived,
-		RequestID:   reqID,
-		URL:         respURL,
-		Timestamp:   now(),
-		StatusCode:  statusCode,
-		StatusText:  http.StatusText(statusCode),
-		MimeType:    mimeType,
-		RespHeaders: respHeaders,
-	})
-
-	p.emit(NetworkEvent{
-		Type:              NetworkLoadingFinished,
-		RequestID:         reqID,
-		Timestamp:         now(),
-		EncodedDataLength: int64(len(bodyBytes)),
-		Body:              bodyBytes,
-	})
-
-	return p.install(ctx, &document{
-		loaderID: reqID, body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType, private: private,
-	})
+	return body, nil
 }
 
-func (p *Page) emitFailed(reqID, url string, ts float64, errText string) {
-	p.emit(NetworkEvent{
-		Type:      NetworkLoadingFailed,
-		RequestID: reqID,
-		URL:       url,
-		Timestamp: ts,
-		ErrorText: errText,
-	})
-}
-
-func (p *Page) handleFulfill(ctx context.Context, reqID, url string, now func() float64, result *InterceptResult) (*js.Navigation, error) {
-	statusCode := result.ResponseCode
-	if statusCode == 0 {
-		statusCode = 200
+// fulfilledDocument returns the document that an interceptor supplied for url.
+// private says whether it replaces a response from a private address.
+func fulfilledDocument(reqID, url string, result *InterceptResult, private bool) *document {
+	d := &document{
+		loaderID:    reqID,
+		body:        result.ResponseBody,
+		url:         url,
+		responseURL: url,
+		headers:     make(http.Header),
+		status:      result.ResponseCode,
+		mocked:      true,
+		private:     private,
 	}
-	respHeaders := make(http.Header)
+	if d.status == 0 {
+		d.status = http.StatusOK
+	}
 	for k, v := range result.ResponseHeaders {
-		respHeaders.Set(k, v)
+		d.headers.Set(k, v)
 	}
-
-	p.emit(NetworkEvent{
-		Type:        NetworkResponseReceived,
-		RequestID:   reqID,
-		URL:         url,
-		Timestamp:   now(),
-		StatusCode:  statusCode,
-		StatusText:  http.StatusText(statusCode),
-		MimeType:    respHeaders.Get("Content-Type"),
-		RespHeaders: respHeaders,
-	})
-	p.emit(NetworkEvent{
-		Type:              NetworkLoadingFinished,
-		RequestID:         reqID,
-		Timestamp:         now(),
-		EncodedDataLength: int64(len(result.ResponseBody)),
-		Body:              result.ResponseBody,
-	})
-
-	mimeType := mimeFromHeader(respHeaders)
-	return p.install(ctx, &document{
-		loaderID: reqID, body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true,
-	})
+	d.mimeType = mimeFromHeader(d.headers)
+	return d
 }
 
 func mimeFromHeader(h http.Header) string {
@@ -237,11 +241,7 @@ func mimeFromHeader(h http.Header) string {
 	return mimeType
 }
 
-func nowFunc() func() float64 {
-	return func() float64 {
-		return float64(time.Now().UnixMilli()) / 1000.0
-	}
-}
+func now() float64 { return float64(time.Now().UnixMilli()) / 1000.0 }
 
 // mergeContexts returns a context that is canceled when either parent is done.
 func mergeContexts(ctx1, ctx2 context.Context) (context.Context, context.CancelFunc) {

@@ -120,5 +120,5 @@ func describeNavigation(ref PageRef, p *heldPage) string {
 		js = "\njs: true"
 	}
 	lines := []string{fmt.Sprintf("navigated: %s%s\nstatus: %d\ntitle: %s", p.URL(), js, p.ResponseStatusCode(), title)}
-	return strings.Join(append(lines, unreadableReasons(p)...), "\n")
+	return strings.Join(append(lines, documentNotices(p)...), "\n")
 }

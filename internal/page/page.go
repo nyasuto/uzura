@@ -84,6 +84,7 @@ type Page struct {
 	respHeaders        http.Header
 	respStatusCode     int
 	loadedAt           time.Time
+	strandedBy         error
 	vm                 *js.VM
 	vmOptions          []js.Option
 	networkObserver    NetworkObserver
@@ -273,6 +274,14 @@ func (p *Page) LoadedAt() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.loadedAt
+}
+
+// StrandedBy returns why the current document could not go on to where its
+// scripts wanted to, or nil.
+func (p *Page) StrandedBy() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.strandedBy
 }
 
 // VM returns the JavaScript VM, creating one if needed.

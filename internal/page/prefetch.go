@@ -2,17 +2,28 @@ package page
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // maxScriptFetches is how many scripts of one page are downloaded at a time.
 // Browsers use the same number of connections per host.
 const maxScriptFetches = 6
 
+// maxPrefetched is how many bytes of scripts may wait for their turn. Without
+// it a small compressed page could fill the memory. Scripts that do not fit are
+// fetched when it is their turn.
+const maxPrefetched = 20 << 20
+
+// errNotPrefetched is the result of a download that was left out.
+var errNotPrefetched = errors.New("script not prefetched")
+
 // scriptFetches are the script downloads of one page load.
 type scriptFetches struct {
 	byURL   map[string]*scriptFetch
 	workers sync.WaitGroup
+	size    atomic.Int64 // bytes downloaded so far
 }
 
 // scriptFetch is the download of one external script. The result may be read
@@ -52,8 +63,14 @@ func (p *Page) prefetchScripts(ctx context.Context, urls []string, d *document) 
 	for range min(maxScriptFetches, len(s.byURL)) {
 		s.workers.Go(func() {
 			for f := range queue {
-				if f.err = ctx.Err(); f.err == nil {
+				switch {
+				case ctx.Err() != nil:
+					f.err = ctx.Err()
+				case s.size.Load() >= maxPrefetched:
+					f.err = errNotPrefetched
+				default:
 					f.src, f.err = p.fetchScript(ctx, f.url, d)
+					s.size.Add(int64(len(f.src)))
 				}
 				close(f.done)
 			}
