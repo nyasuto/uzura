@@ -146,15 +146,12 @@ func (b *docBinder) inputProblems(el *dom.Element) []problem {
 		return b.rangeProblems(el, format, value)
 	}
 	if pattern := el.GetAttribute("pattern"); pattern != "" {
-		for _, v := range emails(el, value) {
-			if !b.patterns.matches(pattern, v) {
-				message := "Please match the requested format."
-				if title := strings.TrimSpace(el.GetAttribute("title")); title != "" {
-					message += " " + title
-				}
-				found = append(found, problem{"patternMismatch", message})
-				break
+		if !b.patterns.matches(pattern, emails(el, value)) {
+			message := "Please match the requested format."
+			if title := strings.TrimSpace(el.GetAttribute("title")); title != "" {
+				message += " " + title
 			}
+			found = append(found, problem{"patternMismatch", message})
 		}
 	}
 	return append(found, b.lengthProblems(el, value)...)

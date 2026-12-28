@@ -1,7 +1,9 @@
 package js
 
 import (
+	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,13 +26,17 @@ type patternChecker struct {
 	spent time.Duration
 }
 
-func (c *patternChecker) matches(pattern, value string) bool {
-	left := patternBudget - c.spent
-	if left <= 0 || len(pattern) > maxPatternLength || !isPatternSyntax(pattern) {
+// matches reports whether all values, of which the page can write many,
+// match pattern.
+func (c *patternChecker) matches(pattern string, values []string) bool {
+	if c.spent >= patternBudget || len(pattern) > maxPatternLength {
 		return true
 	}
-	start := time.Now()
-	defer func() { c.spent += time.Since(start) }()
+	start, before := time.Now(), c.spent
+	defer func() { c.spent = before + time.Since(start) }()
+	if !isPatternSyntax(pattern) {
+		return true
+	}
 
 	// This has to be the engine that runs the regular expressions of scripts:
 	// the one of Go also accepts most patterns, but \s and others mean
@@ -39,9 +45,17 @@ func (c *patternChecker) matches(pattern, value string) bool {
 	if err != nil {
 		return true
 	}
-	re.MatchTimeout = min(maxPatternTime, left)
-	ok, err := re.MatchString(value)
-	return ok || err != nil
+	for _, value := range values {
+		left := patternBudget - before - time.Since(start)
+		if left <= 0 {
+			break
+		}
+		re.MatchTimeout = min(maxPatternTime, left)
+		if ok, err := re.MatchString(value); err == nil && !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // The parts of a regular expression with the v flag, which browsers use for
@@ -53,7 +67,7 @@ const (
 	patternList   = `\[(?:` + patternSet + `|` + patternInList + `(?:-` + patternInList + `)?)*\]`
 	patternOpen   = `\((?:\?(?:[:=!]|<[=!]|<[\p{L}$_][\p{L}\p{N}$_]*>))?`
 	patternRepeat = `\{\d+(?:,\d*)?\}`
-	patternOther  = `\\[bB1-9]|\\k<[^<>]+>|[^()\[\]{}\\]`
+	patternOther  = `\\[bB]|\\[1-9]\d*|\\k<[^<>]+>|[^()\[\]{}\\]`
 )
 
 var (
@@ -69,7 +83,7 @@ var (
 // [\w.-] and \d\-\d, which browsers ignore because - is not in its place. What
 // only the v flag allows, like [\w--\d], is not supported and counts as wrong.
 func isPatternSyntax(p string) bool {
-	depth := 0
+	depth, groups, highest := 0, 0, 0 // highest is the last group that \1 and so on refer to
 	for p != "" {
 		if strings.HasPrefix(p, "[^") {
 			p = "[" + p[2:] // what the list may contain is the same
@@ -80,10 +94,22 @@ func isPatternSyntax(p string) bool {
 		}
 		p = p[len(part):]
 		switch part[0] {
+		case '\\':
+			if n, err := strconv.Atoi(part[1:]); err == nil {
+				highest = max(highest, n)
+				if n == 0 && p != "" && p[0] >= '0' && p[0] <= '9' {
+					return false
+				}
+			} else if errors.Is(err, strconv.ErrRange) {
+				return false
+			}
 		case '(':
 			depth++
 			if part == "(" && strings.HasPrefix(p, "?") {
 				return false
+			}
+			if part == "(" || strings.HasSuffix(part, ">") {
+				groups++
 			}
 		case ')':
 			depth--
@@ -97,5 +123,5 @@ func isPatternSyntax(p string) bool {
 			}
 		}
 	}
-	return depth == 0
+	return depth == 0 && highest <= groups
 }

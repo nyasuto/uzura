@@ -175,15 +175,25 @@ func TestValueRestrictions(t *testing.T) {
 
 // A page must not be able to keep us busy with its patterns.
 func TestPatternsAreLimited(t *testing.T) {
-	slow := `<input type="email" multiple pattern="(a+)+b" value="` + strings.Repeat(strings.Repeat("a", 60)+"@b,", 10) + `x@y">`
-	nested := `<input value="x" pattern="` + strings.Repeat("(a?", 6000) + strings.Repeat(")*", 6000) + `">`
-	vm, doc, _ := newTestPage(t, `<form action="/done">`+nested+strings.Repeat(slow, 10)+`<button id="x">go</button></form>`)
-	start := time.Now()
-	if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil || vm.TakeNavigation() == nil {
-		t.Errorf("not submitted: %v", err)
+	emails := func(pattern, value string, n int) string {
+		return `<input type="email" multiple pattern="` + pattern + `" value="` + strings.Repeat(value+"@b,", n) + `x@y">`
 	}
-	if d := time.Since(start); d > 2*patternBudget {
-		t.Errorf("took %s", d)
+	for name, fields := range map[string]string{
+		"slow to match":    strings.Repeat(emails("(a+)+b", strings.Repeat("a", 60), 10), 10),
+		"slow to compile":  `<input value="x" pattern="` + strings.Repeat("(a?", 6000) + strings.Repeat(")*", 6000) + `">`,
+		"many values":      emails(".*", "a", 100000),
+		"not valid, often": strings.Repeat(emails(strings.Repeat("[a]", 333)+"(", "a", 1000), 100),
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm, doc, _ := newTestPage(t, `<form action="/done">`+fields+`<button id="x">go</button></form>`)
+			start := time.Now()
+			if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil || vm.TakeNavigation() == nil {
+				t.Errorf("not submitted: %v", err)
+			}
+			if d := time.Since(start); d > 2*patternBudget {
+				t.Errorf("took %s", d)
+			}
+		})
 	}
 }
 
@@ -191,7 +201,7 @@ func TestPatternsAreLimited(t *testing.T) {
 func TestPatternSyntax(t *testing.T) {
 	for _, valid := range []string{
 		``, `\d{3}-\d{4}`, `[a-z.\-]+`, `[\-a]`, `[\w.\-]+@x`, `(?=.*\d)(?<!a)(?<year>\d+)\k<year>`, `a{2,}|b{1}?`, `[^^]`,
-		`[\p{L}ー\u3041-\u{3096}]`, `(a)\1/`, `[]`, `[^\]\[]`, `[\..]`, `a-b\/\.`, `[\b\@]`,
+		`[\p{L}ー\u3041-\u{3096}]`, `(a)\1/`, `\2(?<x>a)(b)`, `\0a`, `[]`, `[^\]\[]`, `[\..]`, `a-b\/\.`, `[\b\@]`,
 	} {
 		if !isPatternSyntax(valid) {
 			t.Errorf("%s is valid", valid)
@@ -199,7 +209,7 @@ func TestPatternSyntax(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		`\d{3}\-\d{4}`, `[a-z.-]`, `[-a]`, `[^-a]`, `[\w-z]`, `[0-9()]`, `[a|b]`, `[a/b]`, `[{]`, `[a&&b]`, `[..]`, `[\...]`, `\_`, `\@`,
-		`(?i)a`, `\A`, `\h`, `a)(b`, `(a`, `a]`, `}`, `a{`, `a{,5}`, `[`, `\`, `\u{}`, `\p{`,
+		`\1`, `(a)\2`, `(?:a)\1`, `(a)\99999999999999999999`, `\01`, `(?i)a`, `\A`, `\h`, `a)(b`, `(a`, `a]`, `}`, `a{`, `a{,5}`, `[`, `\`, `\u{}`, `\p{`,
 	} {
 		if isPatternSyntax(invalid) {
 			t.Errorf("%s is not valid", invalid)
