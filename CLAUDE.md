@@ -1,55 +1,56 @@
-# Uzura — Claude Code Memory
+# Uzura
 
-## Project Overview
-Uzura is a minimal headless browser in Go, optimized for AI agents.
-- Repo: github.com/nyasuto/uzura
-- Binary: `uzura`
-- Language: Go (pure, no cgo)
+AI エージェント向けのミニマルなヘッドレスブラウザ。pure Go で、描画はしない。
+使い方と対応範囲は `README.md`、未着手の作業は `backlog.md` と GitHub Issues にある。
+`docs/archive/` は過去の記録なので、現状の根拠や作業の指示として使わない。
 
-## Build & Test
+## コマンド
+
 ```bash
-go build ./cmd/uzura          # build binary
-go test ./... -race            # run all tests with race detector
-go test ./... -bench=.         # run benchmarks
-golangci-lint run              # lint (includes vet)
+make build                 # ./uzura をビルド
+go test ./... -race        # 単体テストと MCP のサブプロセステスト
+golangci-lint run          # lint（go vet を含む）。CI が見るのは新しい指摘だけ
+make e2e                   # Puppeteer / Playwright から CDP 接続（要 Node.js）
+make wpt                   # Web Platform Tests（初回は自動でダウンロード）
+go test ./internal/bench/ -bench=. -benchmem                      # ベンチマーク
+go test -tags compat -run TestCompat ./internal/mcp/ -v -count=1  # 実サイト接続
 ```
-## 外部AI相談ルール
 
-以下の状況では、gemini MCPツールを使って相談・検索すること：
+変更したパッケージのテストを先に回し、PR の前に全体を通す。CDP を触ったら `make e2e` も実行する。
+実サイトのテストは PR の CI に入れず、週次で動かしている。接続エラーでも成功扱いになるので、ログの `WARNING` を必ず見る。
 
-- デバッグで2回以上同じエラーの修正に失敗したとき
-- 最新のライブラリ仕様やAPIの変更点を確認したいとき
-- アーキテクチャの設計判断で迷ったとき（セカンドオピニオン）
-- 自分の知識に自信がないニッチな技術トピックのとき
+## 構成
 
-使い分け：
-- gemini-search: ウェブ検索が必要な最新情報の調査
-- gemini-query: 設計相談やセカンドオピニオン
-- gemini-brainstorm: 複数の選択肢を検討したいとき
+```
+cmd/uzura ─┬─ mcp ──┐
+           ├─ cdp ──┼─ page ─┬─ js ─────── dom
+           └─ fetch ┘        ├─ css ────── dom
+                             └─ network ── html ── dom
+```
 
-注意: 単純なコーディングや既知の問題には使わない（トークンの無駄）
-## Architecture
-- `cmd/uzura/` — CLI entry point only. No logic here.
-- `internal/dom/` — DOM tree types (Node, Element, Text, Document)
-- `internal/html/` — HTML parser adapter (wraps golang.org/x/net/html)
-- `internal/css/` — CSS selector adapter (wraps cascadia) — Phase 3+
-- `internal/js/` — JavaScript engine (wraps goja) — Phase 5+
-- `internal/cdp/` — CDP WebSocket server — Phase 6+
-- `internal/network/` — HTTP fetcher — Phase 2+
-- `internal/browser/` — Browser/Page/Context — Phase 8+
+- `internal/page` が読み込み、script 実行、クリック、フォーム送信をまとめる。MCP と CDP で共通の動作はここに置く。
+- `internal/dom` はほかの internal パッケージに依存させない。
+- `cmd/uzura` は引数の解釈と出力だけにする。
+- `internal/markdown` と `internal/semantic` が AI 向けの出力、`internal/wpt` が WPT ランナー。
 
-## Conventions
-- One type or concern per file, max 300 lines
-- All exported names have godoc comments
-- Tests use table-driven style
-- Commit format: `phase{N}.{T}: {description}`
-- Errors returned, never panic
+## 守ること
 
-## MCP 検証ポリシー
-- MCP ツールの動作検証は **サブプロセステスト** (`go test`) で行う。MCPサーバーの手動再起動に依存しない。
-- テスト方法: `uzura mcp` をサブプロセスとして起動し、stdin/stdout の JSON-RPC で検証する（`internal/mcp/testutil_test.go`）。
-- 実サイト互換性テストはビルドタグ `-tags compat` で分離し、CI では実行しない。
-- タスクに「MCPサーバー再起動後に実施」と書かない。代わりにテストコードを書く。
+- cgo を使わない。単一バイナリと `go install` を保つため、C に依存するライブラリは入れない。
+- CSS の描画、画像のデコード、レイアウト、GPU 処理は実装しない。
+- エラーは戻り値で返し、panic しない。goja は入力によって panic するので、ページの script は `js.VM` の `guard` を通して実行する。
+- `uzura mcp` の stdout は JSON-RPC 専用。ログやページの `console.log` は stderr に出す。
+- POST を自動で再送しない。
+- MCP ツールを変えたら、ツール定義（`description` と `inputSchema`）と README の表も合わせて直す。
+- MCP の動作は、`uzura mcp` を子プロセスで起動するテストで確認する（`internal/mcp/testutil_test.go`）。手動でのサーバー再起動を前提にしない。
 
-## Current Focus
-See tasks.md for the active phase and pending tasks.
+## 書き方
+
+- 公開する名前には英語の godoc コメントを付ける。
+- テストはテーブル駆動を基本にし、外部サイトの代わりに `httptest.Server` を使う。
+- 1 ファイル 1 関心事、300 行を目安に分ける。
+- コミットと PR のタイトルは Conventional Commits（`feat(page): ...`、`fix(cdp): ...`）。
+
+## 仕様の確認
+
+MCP、CDP、Go、依存ライブラリは更新が速い。記憶だけで実装せず、公式の仕様とリポジトリの実際のバージョンを確認する。
+Go と依存のバージョンは `go.mod`、CI の内容は `.github/workflows/` を正とし、この文書には書き写さない。
