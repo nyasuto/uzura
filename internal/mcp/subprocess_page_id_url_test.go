@@ -151,6 +151,7 @@ func TestSubprocess_PagesAtSameURL(t *testing.T) {
 	p.callTool(t, "browse", map[string]any{"page_id": second["page_id"], "url": ts.URL + "/next"})
 	wantValue("it left", "first")
 	third := arrive("third")
+	fill(map[string]any{"page_id": first}, "first") // using a page does not make it the last to arrive
 	wantValue("a third page arrived", "third")
 	p.callTool(t, "close_page", third)
 	wantValue("it was closed", "first")
