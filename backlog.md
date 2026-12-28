@@ -32,6 +32,7 @@
 
 - **MCP の新しい仕様への対応。** サーバーは `2024-11-05` 固定。[2026-07-28 版](https://modelcontextprotocol.io/specification/2026-07-28/changelog)は `initialize` と `ping` を廃止し、`server/discover` を必須にした。いまは `server/discover` に method not found を返す。新版はツールをまたぐ状態を、サーバーが発行した ID を引数で渡す形で扱うので、#33 の `page_id` と一緒に設計するとよい。
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
+- **goja の panic 後に残りの script が動かない。** `"\u{10ffff}"` を含む script があると、同じページの後続の script も実行されない。
 - **`browse` の未知の `format`。** `semantic` などを渡すと、エラーにならず text を返す。
 - **`interact` の `node:N` の説明。** ツール定義に書かれておらず、AI からは使えることが分からない。
 - **既定の User-Agent。** Chrome 130 のまま固定されている。
