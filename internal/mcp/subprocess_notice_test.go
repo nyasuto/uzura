@@ -39,8 +39,18 @@ func TestSubprocess_Notice(t *testing.T) {
 	page("/form", 200, "", `<form><input name="q" placeholder="検索"></form>`+app)
 	page("/spinner", 200, "", `<h1>一覧</h1><a href="/ok">本文へ</a><div class="spinner">Loading...</div>`+app)
 	page("/loading", 200, "", `<h1>My App</h1><p>Loading...</p>`+app)
-	page("/closed", 200, "", `<h1>図書館からのお知らせ</h1><p>館内の設備点検のため、明日は終日休館します。ご不便をおかけしますが、よろしくお願いします。</p>
-		<noscript>JavaScriptを有効にしてください</noscript>`+app)
+	const asks = `<noscript>JavaScriptを有効にしてください</noscript>` + app
+	page("/closed", 200, "", `<h1>お知らせ</h1><p>本日は臨時休業いたします。</p>`+asks)
+	page("/closed-spinner", 200, "", `<h1>図書館からのお知らせ</h1><p>館内の設備点検のため、明日は終日休館します。ご不便をおかけしますが、よろしくお願いします。</p>
+		<div class="spinner">Loading...</div>`+app)
+	page("/login", 200, "", `<h1>ログイン</h1><form><input name="id"><input type="password" name="pw"><button>送信</button></form>`+asks)
+	page("/shell", 200, "", `<header>Acme Store
+		<nav><a href="/">Products</a> <a href="/pricing">Pricing</a> <a href="/docs">Docs</a></nav> <button>Menu</button></header>
+		<main id="main"></main><footer>© 2026 Acme Inc. All rights reserved. <a href="/terms">Terms</a></footer>`+asks)
+	page("/shell-loading", 200, "", `<a href="#main">Skip to content</a><header><a href="/">Acme Store</a></header><main>
+
+			Loading...
+		</main>`+app)
 	page("/blank", 200, "", ``)
 	mux.HandleFunc("/app.js", func(http.ResponseWriter, *http.Request) {})
 	ts := httptest.NewServer(mux)
@@ -73,7 +83,13 @@ func TestSubprocess_Notice(t *testing.T) {
 		{"/form", false, "", ""},
 		{"/spinner", false, "", "本文へ"},
 		{"/loading", false, tryJS, "My App"},
-		{"/closed", false, "", "休館"},
+		{"/closed", false, "", "休業"},
+		{"/closed-spinner", false, "", "休館"},
+		{"/closed-spinner", true, "", "休館"},
+		{"/login", false, "", "ログイン"},
+		{"/shell", false, tryJS, "Acme Store"},
+		{"/shell-loading", false, tryJS, "Loading"},
+		{"/shell-loading", true, lacks, "Loading"},
 		{"/blank", false, "", ""},
 	}
 	p := startMCP(t)

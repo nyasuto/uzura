@@ -44,13 +44,18 @@ func DetectSPA(doc *dom.Document) bool {
 		return false
 	}
 
+	return IsLoadingText(text)
+}
+
+// IsLoadingText reports whether text says that the content is still to come or
+// needs JavaScript.
+func IsLoadingText(text string) bool {
 	lower := strings.ToLower(text)
 	for _, indicator := range spaIndicators {
 		if strings.Contains(lower, indicator) {
 			return true
 		}
 	}
-
 	return false
 }
 
@@ -67,12 +72,5 @@ func DetectSPAFromContent(content string, quality ContentQuality) bool {
 		return true
 	}
 
-	lower := strings.ToLower(trimmed)
-	for _, indicator := range spaIndicators {
-		if strings.Contains(lower, indicator) {
-			return true
-		}
-	}
-
-	return false
+	return IsLoadingText(trimmed)
 }
