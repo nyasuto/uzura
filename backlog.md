@@ -28,7 +28,6 @@
 | [#37](https://github.com/nyasuto/uzura/issues/37) interact のアクション | medium | 一部済み。`submit` と、クリックによる checkbox / radio の切り替えは #91 で対応。`select`、`check` / `uncheck`、`press`、`hover` は未着手 |
 | [#38](https://github.com/nyasuto/uzura/issues/38) 公開 Go API | medium | 未着手。すべて `internal/` にある。`internal/browser` の `Browser` は自分のテスト以外から使われておらず、MCP は別に `internal/mcp` の `PageSession` でページを持つ（理由は `session.go`）。公開 API の土台をどちらにするか先に決め、もう一方は消す |
 | [#32](https://github.com/nyasuto/uzura/issues/32) fetch / XHR / storage / history | low | `main` にはない。以前の実装が `experiment/js-web-apis` ブランチにある。`location` は #91 で別に実装したため、そのままは取り込めない。使えるのは `js` を指定したときだけになる |
-| [#40](https://github.com/nyasuto/uzura/issues/40) 出力サイズの計測 | low | 未着手。競合との比較から、自分の出力を CI で見張る内容に書き直した。出力の削減（#34、#35、#41）の前に入れると、効果を数字で確かめられる |
 | [#41](https://github.com/nyasuto/uzura/issues/41) NodeID で query | low | 未着手。NodeID は `interact` の `node:N` でだけ使える |
 | [#66](https://github.com/nyasuto/uzura/issues/66) UA の上書き | low | 未着手。CDP で受け取るが適用しない |
 

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Keeping pages between questions - Example Engineering</title>
+  <meta name="description" content="How a small headless browser keeps pages in memory between the questions of an agent.">
+  <style>
+    body { font-family: sans-serif; margin: 0; }
+    .visually-hidden { position: absolute; clip: rect(0 0 0 0); }
+  </style>
+  <script>window.dataLayer = window.dataLayer || [];</script>
+</head>
+<body>
+  <a class="visually-hidden" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="logo" href="/"><img src="/img/logo.svg" alt="Example Engineering"></a>
+    <nav aria-label="Main">
+      <ul class="menu">
+        <li class="menu-item">
+          <a class="menu-link" href="/blog">Blog</a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link" href="/docs">Docs</a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link" href="/projects">Projects</a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link" href="/talks">Talks</a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link" href="/about">About</a>
+        </li>
+      </ul>
+    </nav>
+  </header>
+  <main id="content">
+    <article class="post">
+      <header>
+        <h1>Keeping pages between questions</h1>
+        <p class="byline">By <a href="/people/sample-author" rel="author">Sample Author</a> on <time datetime="2026-03-14">March 14, 2026</time></p>
+      </header>
+      <figure>
+        <img src="/img/pages.png" alt="Three questions answered from one page">
+        <figcaption>One page answers three questions.</figcaption>
+      </figure>
+
+      <h2 id="s1">Why pages are kept</h2>
+      <p>
+        A browser that serves an agent is asked about the same page several times: first for its text, then for a link, then for a form field. Fetching the page again for each question is slow, and it loses what was typed into the form in between.
+      </p>
+      <p>
+        For that reason the page stays in memory after the first request. The caller receives an identifier and passes it with the next question. Nothing has to be parsed twice, and the cookies of the page stay with it.
+      </p>
+      <pre><code class="language-go">h := &amp;heldPage{
+    page:     p,
+    lastUsed: time.Now(),
+}
+session.pages[h.id] = h
+</code></pre>
+      <p>See <a href="/docs/session">the session documentation</a> and <a href="https://example.org/spec#cookies">the notes on cookies</a>.</p>
+
+      <h2 id="s2">How long they are kept</h2>
+      <p>
+        Pages take memory, and nobody tells the server when a conversation is over. Each page therefore has a deadline that moves with every use. A page that has not been used for half an hour is closed, and so is the oldest one when too many are open.
+      </p>
+      <p>
+        The caller learns about it from an error that says what to do next: open the page again with its address. An error without that advice makes an agent guess, and each guess costs another round trip.
+      </p>
+      <ul>
+        <li>30 minutes without use close a page.</li>
+        <li>50 pages are held <em>at most</em>.</li>
+        <li><code>close_page</code> closes one at once.</li>
+      </ul>
+
+      <h2 id="s3">What the numbers say</h2>
+      <p>
+        The table shows the time to the first answer for a page of one hundred kilobytes, measured over a local connection. The second question is the interesting one, because it shows what keeping the page saves.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Question</th>
+            <th>Fetched again</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>First</td>
+            <td>41 ms</td>
+            <td>41 ms</td>
+          </tr>
+          <tr>
+            <td>Second</td>
+            <td>39 ms</td>
+            <td>2 ms</td>
+          </tr>
+          <tr>
+            <td>Third</td>
+            <td>40 ms</td>
+            <td>2 ms</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 id="s4">Limits</h2>
+      <p>
+        Keeping pages does not help with content that changes on the server. The caller can ask for a fresh copy, and is told how old the kept one is. Form results are never sent a second time, since that might place an order twice.
+      </p>
+      <p>
+        Pages that build their content with scripts need those scripts to run. They are off unless the caller asks for them, because most articles, results and lists can be read without.
+      </p>
+    </article>
+    <aside class="related">
+      <h2>Related posts</h2>
+      <ul>
+        <li><a href="/blog/reading-forms-without-a-screen">Reading forms without a screen</a></li>
+        <li><a href="/blog/a-selector-engine-in-pure-go">A selector engine in pure Go</a></li>
+        <li><a href="/blog/what-an-agent-does-with-a-404">What an agent does with a 404</a></li>
+        <li><a href="/blog/cookies-one-jar-per-page">Cookies, one jar per page</a></li>
+        <li><a href="/blog/measuring-output-in-bytes">Measuring output in bytes</a></li>
+      </ul>
+    </aside>
+  </main>
+  <footer class="site-footer">
+    <p>&copy; 2026 Example Engineering</p>
+    <p><a href="/privacy">Privacy</a> | <a href="/terms">Terms</a> | <a href="/feed.xml">RSS</a></p>
+  </footer>
+  <script src="/js/site.js" defer></script>
+</body>
+</html>
