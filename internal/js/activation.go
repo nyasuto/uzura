@@ -14,7 +14,7 @@ var (
 	// ErrDisabled is returned when the user could not operate the element.
 	ErrDisabled = errors.New("element is disabled")
 	// ErrNotFillable is returned when an element does not take a value from the user.
-	ErrNotFillable = errors.New("element cannot be filled in")
+	ErrNotFillable = errors.New("only text fields and select can be filled in; click a checkbox or a radio button")
 	// ErrNoForm is returned when an element does not belong to a form.
 	ErrNoForm = errors.New("element does not belong to a form")
 	// ErrNoOption is returned when a select has no option with the value.

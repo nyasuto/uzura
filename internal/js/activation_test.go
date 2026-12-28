@@ -184,7 +184,12 @@ func TestFillOnlyFields(t *testing.T) {
 		{`<textarea></textarea>`, nil},
 		{`<select><option>new</option></select>`, nil},
 		{`<input type="checkbox" value="old">`, ErrNotFillable},
+		{`<input type="radio" value="old">`, ErrNotFillable},
+		{`<input type="file" value="old">`, ErrNotFillable},
 		{`<input type="submit" value="old">`, ErrNotFillable},
+		{`<input type="image" value="old">`, ErrNotFillable},
+		{`<input type="reset" value="old">`, ErrNotFillable},
+		{`<input type="button" value="old">`, ErrNotFillable},
 		{`<button value="old">b</button>`, ErrNotFillable},
 		{`<p>text</p>`, ErrNotFillable},
 	}

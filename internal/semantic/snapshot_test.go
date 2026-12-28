@@ -5,10 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/html"
 )
 
 func TestSnapshotElement(t *testing.T) {
+	other, err := html.Parse(strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
 	doc, err := html.Parse(strings.NewReader(`<main><a href="/a">a</a><a href="/b">b</a></main>`))
 	if err != nil {
 		t.Fatal(err)
@@ -17,7 +22,7 @@ func TestSnapshotElement(t *testing.T) {
 	if want := "[main] ab\n  [link#2] a → /a\n  [link#3] b → /b\n"; s.String() != want {
 		t.Fatalf("String() = %q, want %q", s, want)
 	}
-	el, err := s.Element(3)
+	el, err := s.Element(3, doc)
 	if err != nil || el.GetAttribute("href") != "/b" {
 		t.Fatalf("Element(3) = %v, %v", el, err)
 	}
@@ -26,16 +31,18 @@ func TestSnapshotElement(t *testing.T) {
 	tests := []struct {
 		name string
 		s    *Snapshot
+		doc  *dom.Document
 		id   int
 		want error
 	}{
-		{"removed from the page", s, 3, ErrNodeGone},
-		{"never existed", s, 99, ErrUnknownNode},
-		{"no snapshot yet", nil, 1, ErrUnknownNode},
+		{"on the page before", s, other, 2, ErrNodeGone},
+		{"removed from the page", s, doc, 3, ErrNodeGone},
+		{"never existed", s, doc, 99, ErrUnknownNode},
+		{"no snapshot yet", nil, doc, 1, ErrUnknownNode},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := tt.s.Element(tt.id); !errors.Is(err, tt.want) {
+			if _, err := tt.s.Element(tt.id, tt.doc); !errors.Is(err, tt.want) {
 				t.Errorf("Element(%d) error = %v, want %v", tt.id, err, tt.want)
 			}
 		})

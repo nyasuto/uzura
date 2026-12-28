@@ -1,4 +1,4 @@
-tools/list: 6595
+tools/list: 6641
 article.html browse {"format":"text","reload":true}: 2319
 article.html browse {"format":"markdown","reload":true}: 2399
 article.html semantic_tree {}: 1690

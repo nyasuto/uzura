@@ -16,11 +16,9 @@ var (
 )
 
 // Snapshot is the compressed semantic tree of a document and what its NodeIDs
-// stand for. They are numbered anew for each snapshot. Whoever keeps one to look
-// up NodeIDs later has to drop it when the page shows another document.
+// stand for. They are numbered anew for each snapshot.
 type Snapshot struct {
 	Nodes    []*SemanticNode
-	doc      *dom.Document
 	elements map[int]*dom.Element
 }
 
@@ -29,7 +27,7 @@ type Snapshot struct {
 func NewSnapshot(doc *dom.Document, maxDepth int) *Snapshot {
 	b := NewBuilder()
 	nodes := CompressTree(b, b.Build(doc), maxDepth)
-	return &Snapshot{Nodes: nodes, doc: doc, elements: b.NodeMap}
+	return &Snapshot{Nodes: nodes, elements: b.NodeMap}
 }
 
 // String returns the tree as indented text. It is empty if the document has
@@ -42,14 +40,14 @@ func (s *Snapshot) String() string {
 	return sb.String()
 }
 
-// Element returns the element that a NodeID stands for, if it is still in the
-// document. A nil Snapshot has none.
-func (s *Snapshot) Element(id int) (*dom.Element, error) {
+// Element returns the element that a NodeID stands for, if it is in current, the
+// document that the page shows now. A nil Snapshot has none.
+func (s *Snapshot) Element(id int, current *dom.Document) (*dom.Element, error) {
 	if s == nil || s.elements[id] == nil {
 		return nil, ErrUnknownNode
 	}
 	el := s.elements[id]
-	if !s.doc.IsConnected(el) {
+	if !current.IsConnected(el) {
 		return nil, ErrNodeGone
 	}
 	return el, nil

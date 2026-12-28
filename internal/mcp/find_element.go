@@ -60,7 +60,7 @@ func (ps *PageSession) elementByID(h *heldPage, id int) (*dom.Element, error) {
 	ps.mu.Lock()
 	tree := h.tree
 	ps.mu.Unlock()
-	el, err := tree.Element(id)
+	el, err := tree.Element(id, h.Document())
 	switch {
 	case errors.Is(err, semantic.ErrNodeGone):
 		return nil, fmt.Errorf("the element with node ID %d is no longer on the page (run semantic_tree again)", id)

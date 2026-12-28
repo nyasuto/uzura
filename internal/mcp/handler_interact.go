@@ -37,7 +37,7 @@ func InteractTool() Tool {
 		},
 		"value": {
 			"type": "string",
-			"description": "fill時の入力値。選択欄には option の value を渡す"
+			"description": "fill時の入力値。選択欄には option の value を渡す。checkbox と radio は fill でなく click"
 		}
 	},
 	"required": ["selector", "action"]
