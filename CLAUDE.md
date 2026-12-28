@@ -41,6 +41,7 @@ cmd/uzura ─┬─ mcp ──┤
 ## 守ること
 
 - 公開 API の引数、戻り値、公開フィールドに `internal` の型を出さない。使い方が変わる変更は、PR のタイトルに `!` を付け、README の「互換性」に直し方を書く。
+- 公開 API のページは `Close` されない。裏で動く処理を足すときは、`Close` されなくても終わるようにする（`TestPagesAreFreed`）。
 - cgo を使わない。単一バイナリと `go install` を保つため、C に依存するライブラリは入れない。
 - CSS の描画、画像のデコード、レイアウト、GPU 処理は実装しない。
 - ページの script と `onclick` などの属性は、呼び出し側が指定したときだけ実行する（`page.Options.EnableScripts`、MCP の `js`、CLI の `--js`）。リンク、フォーム、Cookie は指定なしで動かす。

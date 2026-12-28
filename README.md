@@ -114,6 +114,8 @@ browse    {"page_id": "p_k3x9a2qf", "url": "https://example.com/settings"}      
 - 30 分使わないページと、50 件を超えた分の古いページは自動で閉じます。サーバーを再起動したときも消えます。閉じたページの `page_id` を渡すと、開き直すよう促すエラーを返します。
 - `page_id` で開いたページも、`url` で指定できます。同じ URL のページが複数あるときは、最後に読み込んだものを使います。転送されたページは、転送先ではなく最初に渡した URL で指定します。
 
+`fill` は文字の入力欄と選択欄に使います。チェックボックスとラジオボタンは `click` で切り替えます。
+
 入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
 ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
@@ -167,7 +169,7 @@ user, err := p.Find("#user")
 if err != nil {
 	return err
 }
-if err := user.Fill(ctx, "taro"); err != nil {
+if _, err := user.Fill(ctx, "taro"); err != nil {
 	return err
 }
 if _, err := user.Submit(ctx); err != nil { // リンクやボタンは Click
@@ -179,15 +181,15 @@ fmt.Println(p.URL(), p.Markdown())
 | 型 | できること |
 |----|------------|
 | `Browser` | `Open` でページを開く。同じ `Browser` のページは Cookie を共有するので、別のログインが必要なら `New` でもう 1 つ作る |
-| `Page` | `Text`、`Markdown`、`HTML`、`SemanticTree` で読む。`Find` と `FindAll` で要素を探す。`Goto` で移動する |
+| `Page` | `URL`、`StatusCode`、`ContentType`、`Title` で状態を見る。`Text`、`Markdown`、`HTML`、`SemanticTree` で読む。`Find` と `FindAll` で要素を探す。`Goto` で移動する |
 | `Element` | `Text`、`Attr`、`HTML` で読む。`Click`、`Fill`、`Submit` で操作する。中の要素も `Find` と `FindAll` で探せる |
 
 - ページの script は既定で動きません。動かすときは `b.Open(ctx, url, uzura.WithScripts())` と指定します。できることと制限は [MCP の `js`](#ページの-script) と同じです。
-- 404 などの状態番号はエラーになりません。`StatusCode` で確かめてください。
-- `SemanticTree` が `[link#12]` のように番号を付けた要素は、`p.Find("node:12")` で取れます。LLM に番号を選ばせるときに使います。
+- 404 などの状態番号はエラーになりません。`StatusCode` で確かめてください。PDF や画像も HTML として読むので、種類は `ContentType` で見分けます。
+- `SemanticTree` が `[link#12]` のように番号を付けた要素は、`p.Find("node:12")` で取れます。LLM に番号を選ばせるときに使います。リスト、見出し、表の中のリンクには番号が付かないので、`p.FindAll("li a")` のように探してください。
 - エラーは `errors.Is(err, uzura.ErrNotFound)` のように見分けます。入力の条件を満たさないフォームは送信されず、項目ごとの理由が `*uzura.ValidationError` で返ります。
-- 1 つの `Page` を複数の goroutine から同時に使うことはできません。`Browser` は同時に使えます。どちらも閉じる必要はありません。
-- 渡された URL は、LAN や `localhost` でもそのまま開きます。利用者が入力した URL を開くサービスでは、先に宛先を確かめてください。
+- 1 つの `Page` を複数の goroutine から同時に使うことはできません。`Browser` は同時に使えます。どちらも閉じる必要はありませんが、`Browser` は使い回してください。1 つごとに接続を持ち、最後に使ってから 90 秒残ります。
+- 渡された URL は、LAN や `localhost` でもそのまま開きます。ほかの人が入力した URL を開くときは、`uzura.New(uzura.WithPublicOnly())` を使ってください。先に URL を調べるだけでは、転送や DNS の変化で LAN に届くのを防げません。
 
 関数の説明は `go doc -all github.com/nyasuto/uzura` で読めます。
 

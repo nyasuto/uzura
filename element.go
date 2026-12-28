@@ -44,10 +44,14 @@ func (e *Element) Click(ctx context.Context) (navigated bool, err error) {
 }
 
 // Fill enters value into a text field, or selects the option of a <select> that
-// has this value.
-func (e *Element) Fill(ctx context.Context, value string) error {
-	_, err := e.act(func() (bool, error) { return e.page.page.Fill(ctx, e.el, value) })
-	return err
+// has this value. Attr("value") then returns the new value of a field, also of a
+// <textarea>, whose Text stays as it was. It reports whether the page went to
+// another one, which only a script can cause.
+//
+// Fields that a user could not change, because they are hidden or readonly, are
+// filled in as well: without scripts there may be no other way to set them.
+func (e *Element) Fill(ctx context.Context, value string) (navigated bool, err error) {
+	return e.act(func() (bool, error) { return e.page.page.Fill(ctx, e.el, value) })
 }
 
 // Submit submits the form that the element is or belongs to, like the Enter key.

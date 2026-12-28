@@ -29,6 +29,9 @@ var (
 	// ErrRobotsDisallowed means that robots.txt disallows the request, see
 	// [WithRobots].
 	ErrRobotsDisallowed = uzerr.ErrRobotsDisallowed
+	// ErrPrivateAddress means that the request would have reached the local
+	// network, see [WithPublicOnly].
+	ErrPrivateAddress = uzerr.ErrPrivateAddress
 	// ErrTooManyRedirects means that a request was redirected more than 10 times.
 	ErrTooManyRedirects = uzerr.ErrTooManyRedirects
 	// ErrBodyTooLarge means that a page has more than 20 MB, uncompressed.

@@ -20,9 +20,9 @@ import (
 // be closed.
 type Page struct {
 	page *page.Page
-	// tree is what "node:12" refers to: the last SemanticTree of the current
-	// document, or nil. Everything that may load another document goes through
-	// move, which drops it.
+	// tree is what "node:12" refers to: the last SemanticTree, or nil. Everything
+	// that may load another document goes through move, which drops it so that
+	// the old document does not stay in memory.
 	tree *semantic.Snapshot
 }
 
@@ -54,12 +54,16 @@ func (p *Page) URL() string { return p.page.URL() }
 // StatusCode returns the HTTP status code of the page.
 func (p *Page) StatusCode() int { return p.page.ResponseStatusCode() }
 
+// ContentType returns the Content-Type header of the page, such as
+// "text/html; charset=utf-8", or "" if there was none.
+func (p *Page) ContentType() string { return p.page.ResponseHeaders().Get("Content-Type") }
+
 // Title returns the title of the page.
 func (p *Page) Title() string { return strings.TrimSpace(p.document().Title()) }
 
 // Text returns the title and the visible text of the page: a line per block or
 // table row, with tabs between the cells of a row.
-func (p *Page) Text() string { return dom.CleanTextContent(p.document().DocumentElement()) }
+func (p *Page) Text() string { return dom.CleanTextContent(p.document()) }
 
 // Markdown returns the main content of the page as Markdown, without menus and
 // the like. Before it comes a block between "---" lines with the title, the URL
@@ -76,6 +80,9 @@ func (p *Page) HTML() string { return dom.Serialize(p.document()) }
 // It is meant for language models. Links and controls have a number, as in
 // "[link#12]", and [Page.Find] finds them as "node:12". The numbers are valid
 // until the next call of SemanticTree or until the Page goes to another page.
+//
+// Lists, headings and tables show only their text. To get at links and controls
+// in them, use a CSS selector, as in FindAll("li a").
 func (p *Page) SemanticTree(maxDepth int) string {
 	p.tree = semantic.NewSnapshot(p.document(), maxDepth)
 	return p.tree.String()
@@ -89,7 +96,7 @@ func (p *Page) Find(selector string) (*Element, error) {
 	if !ok {
 		return p.first(p.document(), selector)
 	}
-	el, err := p.tree.Element(id)
+	el, err := p.tree.Element(id, p.document())
 	switch {
 	case errors.Is(err, semantic.ErrNodeGone):
 		return nil, fmt.Errorf("%w: %s", ErrStale, selector)

@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/nyasuto/uzura"
 )
@@ -42,6 +46,12 @@ func newSite(t *testing.T) (url string) {
 	})
 	mux.HandleFunc("GET /remover", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<button id="a" onclick="this.parentNode.removeChild(document.getElementById('b'))">a</button><button id="b">b</button>`)
+	})
+	mux.HandleFunc("GET /menu", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<select onchange="location.href = this.value"><option>/home</option><option>/list</option></select>`)
+	})
+	mux.HandleFunc("GET /gone", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<title>x</title><p>text</p><script>document.createElement("div").appendChild(document.documentElement)</script>`)
 	})
 	mux.HandleFunc("GET /loop", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/loop", http.StatusFound) })
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, _ *http.Request) {
@@ -76,10 +86,10 @@ func find(t *testing.T, p *uzura.Page, selector string) *uzura.Element {
 func logIn(t *testing.T, b *uzura.Browser, site, user string) *uzura.Page {
 	t.Helper()
 	p := open(t, b, site+"/login")
-	if err := find(t, p, "#user").Fill(t.Context(), user); err != nil {
+	if _, err := find(t, p, "#user").Fill(t.Context(), user); err != nil {
 		t.Fatal(err)
 	}
-	if err := find(t, p, "select").Fill(t.Context(), "en"); err != nil {
+	if _, err := find(t, p, "select").Fill(t.Context(), "en"); err != nil {
 		t.Fatal(err)
 	}
 	if navigated, err := find(t, p, "form button").Click(t.Context()); err != nil || !navigated {
@@ -92,6 +102,9 @@ func TestLogin(t *testing.T) {
 	site := newSite(t)
 	b := uzura.New()
 	p := logIn(t, b, site, "taro")
+	if got := p.ContentType(); got != "text/html; charset=utf-8" {
+		t.Errorf("content type = %q", got)
+	}
 	if p.URL() != site+"/home" || p.StatusCode() != http.StatusOK || p.Title() != "Home" {
 		t.Errorf("at %s, status %d, title %q", p.URL(), p.StatusCode(), p.Title())
 	}
@@ -129,6 +142,31 @@ func TestContent(t *testing.T) {
 		if !strings.Contains(tt.got, tt.want) {
 			t.Errorf("%s = %q, want it to contain %q", tt.name, tt.got, tt.want)
 		}
+	}
+}
+
+// TestEmptiedPage checks that a script cannot crash the program by taking the
+// root element out of its page.
+func TestEmptiedPage(t *testing.T) {
+	p := open(t, uzura.New(), newSite(t)+"/gone", uzura.WithScripts())
+	if p.HTML() != "" {
+		t.Fatalf("HTML = %q, so the script did not empty the page", p.HTML())
+	}
+	if got := p.Text() + p.Title() + p.SemanticTree(0); got != "" {
+		t.Errorf("content = %q, want none", got)
+	}
+	if got := p.Markdown(); strings.Contains(got, "text") {
+		t.Errorf("Markdown = %q, want no content", got)
+	}
+	if found, err := p.FindAll("*"); err != nil || len(found) != 0 {
+		t.Errorf("FindAll = %d elements, %v", len(found), err)
+	}
+}
+
+func TestSemanticTreeDepth(t *testing.T) {
+	p := open(t, uzura.New(), newSite(t)+"/list")
+	if full, cut := p.SemanticTree(0), p.SemanticTree(1); len(cut) >= len(full) {
+		t.Errorf("a depth of 1 gives %q, the default %q", cut, full)
 	}
 }
 
@@ -187,6 +225,14 @@ func TestFindByNodeNumber(t *testing.T) {
 	}
 }
 
+func TestFillCanNavigate(t *testing.T) {
+	site := newSite(t)
+	p := open(t, uzura.New(), site+"/menu", uzura.WithScripts())
+	if navigated, err := find(t, p, "select").Fill(t.Context(), "/list"); err != nil || !navigated || p.URL() != site+"/list" {
+		t.Errorf("Fill = %v, %v, now at %s", navigated, err, p.URL())
+	}
+}
+
 func TestActionErrors(t *testing.T) {
 	p := open(t, uzura.New(), newSite(t)+"/login")
 	tests := []struct {
@@ -196,8 +242,8 @@ func TestActionErrors(t *testing.T) {
 	}{
 		{"disabled", func(ctx context.Context) error { _, err := find(t, p, "#off").Click(ctx); return err }, uzura.ErrDisabled},
 		{"no form", func(ctx context.Context) error { _, err := find(t, p, "p").Submit(ctx); return err }, uzura.ErrNoForm},
-		{"no option", func(ctx context.Context) error { return find(t, p, "select").Fill(ctx, "fr") }, uzura.ErrNoOption},
-		{"not a field", func(ctx context.Context) error { return find(t, p, "p").Fill(ctx, "x") }, uzura.ErrNotFillable},
+		{"no option", func(ctx context.Context) error { _, err := find(t, p, "select").Fill(ctx, "fr"); return err }, uzura.ErrNoOption},
+		{"not a field", func(ctx context.Context) error { _, err := find(t, p, "p").Fill(ctx, "x"); return err }, uzura.ErrNotFillable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,9 +336,60 @@ func TestOpenErrors(t *testing.T) {
 func TestTimeout(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer ts.Close()
+	start := time.Now()
 	_, err := uzura.New(uzura.WithTimeout(50*time.Millisecond)).Open(t.Context(), ts.URL)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("error = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if d := time.Since(start); d > 10*time.Second { // the default takes 30
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestPublicOnly(t *testing.T) {
+	site := newSite(t)
+	if _, err := uzura.New(uzura.WithPublicOnly()).Open(t.Context(), site+"/list"); !errors.Is(err, uzura.ErrPrivateAddress) {
+		t.Errorf("error = %v, want ErrPrivateAddress", err)
+	}
+}
+
+// TestErrorsHidePasswords checks that the password in a URL stays out of logs.
+func TestErrorsHidePasswords(t *testing.T) {
+	site := strings.Replace(newSite(t), "http://", "http://user:s3cret@", 1)
+	_, err := uzura.New().Open(t.Context(), site+"/loop")
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// TestPagesAreFreed checks the promise that pages need not be closed: whatever a
+// page starts must end by itself.
+func TestPagesAreFreed(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<title>x</title><script>setInterval(function() {}, 1)</script>`)
+	}))
+	defer ts.Close()
+	p := weak.Make(open(t, uzura.New(), ts.URL, uzura.WithScripts()))
+	for deadline := time.Now().Add(20 * time.Second); p.Value() != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the page is still in memory")
+		}
+		runtime.GC()
+	}
+}
+
+// TestConsoleIsSilent checks that pages do not write to the output of the
+// program.
+func TestConsoleIsSilent(t *testing.T) {
+	if site := os.Getenv("UZURA_TEST_SITE"); site != "" { // in the subprocess
+		open(t, uzura.New(), site+"/home", uzura.WithScripts())
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestConsoleIsSilent$")
+	cmd.Env = append(os.Environ(), "UZURA_TEST_SITE="+newSite(t))
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Contains(string(out), "noise") {
+		t.Errorf("%v, output:\n%s", err, out)
 	}
 }
 

@@ -10,7 +10,7 @@
 //	...
 //	user, err := p.Find("#user")
 //	...
-//	err = user.Fill(ctx, "taro")
+//	_, err = user.Fill(ctx, "taro")
 //
 // The scripts of a page do not run unless it is opened with [WithScripts].
 // Links, forms and cookies work without them.
@@ -32,8 +32,9 @@ import (
 )
 
 // Browser opens pages that share their cookies, and so a login. Use one Browser
-// per user or account. It can be used by several goroutines at a time and does
-// not have to be closed.
+// per user or account, and keep it: each has its own connections, which stay open
+// for 90 seconds after the last use. It can be used by several goroutines at a
+// time and does not have to be closed.
 type Browser struct {
 	fetcher *network.Fetcher
 }
@@ -41,7 +42,10 @@ type Browser struct {
 // Option changes how a Browser requests pages.
 type Option func(*browserOptions)
 
-type browserOptions struct{ fetcher network.FetcherOptions }
+type browserOptions struct {
+	fetcher    network.FetcherOptions
+	publicOnly bool
+}
 
 // WithUserAgent sets the User-Agent header. The default is that of a common
 // browser.
@@ -62,13 +66,25 @@ func WithRobots() Option {
 	return func(o *browserOptions) { o.fetcher.ObeyRobots = true }
 }
 
+// WithPublicOnly makes requests fail with [ErrPrivateAddress] if they would
+// connect to this machine, the local network or the metadata service of a cloud
+// provider. Use it for URLs that others choose. Checking them beforehand is not
+// enough, because a redirect or a changing DNS answer can still lead there.
+func WithPublicOnly() Option {
+	return func(o *browserOptions) { o.publicOnly = true }
+}
+
 // New returns a Browser without any cookies.
 func New(opts ...Option) *Browser {
 	o := browserOptions{fetcher: network.FetcherOptions{EnableCookies: true}}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &Browser{fetcher: network.NewFetcher(&o.fetcher)}
+	f := network.NewFetcher(&o.fetcher)
+	if o.publicOnly {
+		f = f.PublicOnly()
+	}
+	return &Browser{fetcher: f}
 }
 
 // PageOption changes how a single Page behaves.
@@ -80,17 +96,19 @@ type pageOptions struct{ scripts bool }
 // the page and of those it goes on to. Loading then takes longer, by up to 10
 // seconds for the scripts of a page. ES modules and fetch are not supported.
 //
-// Scripts of a page on the internet cannot reach the local network. If a script
-// tries to go on to another page and fails, the Page stays at the one before,
-// without an error.
+// Scripts of a page on the internet cannot reach the local network on their own,
+// but where a click, an entry or a submission leads is not restricted; for that
+// there is [WithPublicOnly]. If a script tries to go on to another page and
+// fails, the Page stays at the one before, without an error.
 func WithScripts() PageOption {
 	return func(o *pageOptions) { o.scripts = true }
 }
 
 // Open loads url, which has to be absolute, into a new Page. An HTTP status
-// such as 404 is not an error, see [Page.StatusCode].
+// such as 404 is not an error, see [Page.StatusCode]. Whatever the server
+// returns is read as HTML; see [Page.ContentType] to tell a PDF from a page.
 //
-// The url may lead to the local network. Check it first if it is not your own.
+// The url may lead to the local network, see [WithPublicOnly].
 func (b *Browser) Open(ctx context.Context, url string, opts ...PageOption) (*Page, error) {
 	var o pageOptions
 	for _, opt := range opts {

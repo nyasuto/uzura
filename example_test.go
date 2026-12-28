@@ -32,7 +32,7 @@ func Example() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := user.Fill(ctx, "taro"); err != nil {
+	if _, err := user.Fill(ctx, "taro"); err != nil {
 		log.Fatal(err)
 	}
 	if _, err := user.Submit(ctx); err != nil {
