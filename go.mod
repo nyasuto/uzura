@@ -1,6 +1,6 @@
 module github.com/nyasuto/uzura
 
-go 1.26.1
+go 1.27.0
 
 require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
