@@ -107,8 +107,14 @@ type textWriter struct {
 }
 
 // writeNode writes n, also if it is an element that would be left out as a
-// part of another one.
+// part of another one. A Document stands for its root element, if it has one.
 func (w *textWriter) writeNode(n Node) {
+	if doc, ok := n.(*Document); ok {
+		if root := doc.DocumentElement(); root != nil {
+			w.writeElement(root, false)
+		}
+		return
+	}
 	preformatted := !w.singleLine && isPreformatted(n)
 	if el, ok := n.(*Element); ok {
 		w.writeElement(el, preformatted)

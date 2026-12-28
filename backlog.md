@@ -25,6 +25,7 @@
 ## Issue にしていない候補
 
 - **公開 Go API に足す候補。** `Evaluate`、通信の横取り、Cookie の保存と読み込み、読めない理由（MCP の `needs js` や `blocked`）、script による移動の失敗。最初の版では外した。どれも、いまの使い方を変えずに足せる。
+- **`markdown` の本文が空になるページ。** 短いページの `<html>` に、非表示の指定や、広告と判定される class（`has-sidebar` など）があると、`internal/markdown/cleaner.go` が `<html>` ごと消し、先頭の情報だけが返る。`text` では読める。
 - **MCP の新しい仕様への対応。** サーバーは `2024-11-05` 固定。[2026-07-28 版](https://modelcontextprotocol.io/specification/2026-07-28/changelog)は `initialize` と `ping` を廃止し、`server/discover` を必須にした。いまは `server/discover` に method not found を返す。新版はツールをまたぐ状態を、サーバーが発行した ID を引数で渡す形で扱う。`page_id` はこの形に合わせてある。
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。
