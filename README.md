@@ -136,7 +136,9 @@ const title = await page.title();
 console.log(title);
 ```
 
-ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。クリックによるページの移動には未対応です。
+ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。
+
+Puppeteer の `page.click()` でリンクやボタンを押すと、`page.waitForNavigation()` で移動を待てます。レイアウトは計算しないので、`getBoundingClientRect()` などが返す位置は、要素を特定するための仮の値です。画面上の見た目の座標を指定したクリック、キーボード入力（`page.type()`）、Playwright の `page.click()` には未対応です。
 
 ## 開発
 

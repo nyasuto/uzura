@@ -18,8 +18,8 @@ import (
 const (
 	// scriptTimeout limits the scripts of one page load, including fetching them.
 	scriptTimeout = 10 * time.Second
-	// settleTime is how long timers may keep running after a load or an action.
-	settleTime = time.Second
+	// SettleTime is how long timers may keep running after a load or an action.
+	SettleTime = time.Second
 	// maxClientRedirects limits navigations chained by scripts without any
 	// action by the caller.
 	maxClientRedirects = 10
@@ -27,6 +27,7 @@ const (
 
 // document is a fetched response that is about to become the current page.
 type document struct {
+	loaderID string // ID of the request that fetched it
 	body     []byte
 	url      string
 	headers  http.Header
@@ -85,6 +86,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.doc = doc
 	p.vm = vm // the previous VM is bound to the previous document
 	p.url = d.url
+	p.loaderID = d.loaderID
 	p.respHeaders = d.headers
 	p.respStatusCode = d.status
 	p.mu.Unlock()
@@ -116,7 +118,7 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, pageURL string) {
 	}
 	err := vm.LoadScripts(ctx, loader)
 	if err == nil {
-		err = vm.RunTimers(ctx, settleTime)
+		err = vm.RunTimers(ctx, SettleTime)
 	}
 	if err != nil {
 		vm.ReportError(fmt.Errorf("scripts of %s stopped: %w", pageURL, err))

@@ -24,6 +24,7 @@ type VM struct {
 	loop            *eventLoop
 	consoleCallback ConsoleCallback
 	noEventAttrs    bool // see WithoutEventAttributes
+	withBoxes       bool // see WithBoxes
 
 	ctx        context.Context // limit of the active guard, if any
 	binder     *docBinder      // set by BindDocument

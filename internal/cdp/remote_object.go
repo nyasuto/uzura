@@ -1,10 +1,12 @@
 package cdp
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 
 	"github.com/dop251/goja"
+	"github.com/nyasuto/uzura/internal/js"
 )
 
 // RemoteObject is the CDP Runtime.RemoteObject structure.
@@ -22,6 +24,7 @@ type ObjectStore struct {
 	mu     sync.Mutex
 	nextID int
 	byID   map[string]interface{}
+	vm     *js.VM // owner of the goja values in byID
 }
 
 // NewObjectStore creates an empty ObjectStore.
@@ -48,6 +51,42 @@ func (s *ObjectStore) Get(id string) (interface{}, bool) {
 	defer s.mu.Unlock()
 	v, ok := s.byID[id]
 	return v, ok
+}
+
+// Release forgets the value with the given objectId.
+func (s *ObjectStore) Release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byID, id)
+}
+
+// UseVM must be called before values of vm are stored or read. Values of the
+// previous VM are dropped, because they cannot be used in another one.
+func (s *ObjectStore) UseVM(vm *js.VM) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vm == vm {
+		return
+	}
+	s.vm = vm
+	for id, v := range s.byID {
+		if _, ok := v.(goja.Value); ok {
+			delete(s.byID, id)
+		}
+	}
+}
+
+// Value returns the stored value with the given objectId for use in vm.
+func (s *ObjectStore) Value(vm *js.VM, id string) (goja.Value, error) {
+	s.UseVM(vm)
+	stored, ok := s.Get(id)
+	if !ok {
+		return nil, fmt.Errorf("object not found: %s", id)
+	}
+	if v, ok := stored.(goja.Value); ok {
+		return v, nil
+	}
+	return vm.Runtime().ToValue(stored), nil
 }
 
 // SerializeValue converts a Go value to a CDP RemoteObject.
@@ -170,6 +209,28 @@ func (s *ObjectStore) SerializeGojaValue(v goja.Value) RemoteObject {
 		Description: "Object",
 		ObjectID:    id,
 	}
+}
+
+// SerializeByValue converts a goja.Value to a RemoteObject that carries a copy
+// of the value, the way JSON.stringify writes it, instead of an objectId.
+func (s *ObjectStore) SerializeByValue(v goja.Value) (RemoteObject, error) {
+	ro := s.SerializeGojaValue(v)
+	obj, ok := v.(*goja.Object)
+	if !ok || ro.ObjectID == "" {
+		return ro, nil
+	}
+	s.Release(ro.ObjectID)
+	ro.ObjectID = ""
+	if ro.Subtype == "node" {
+		ro.Value = struct{}{}
+		return ro, nil
+	}
+	data, err := obj.MarshalJSON()
+	if err != nil {
+		return ro, fmt.Errorf("object cannot be returned by value: %w", err)
+	}
+	ro.Value = json.RawMessage(data)
+	return ro, nil
 }
 
 // SerializeForConsole converts a list of Go values to RemoteObjects for console events.

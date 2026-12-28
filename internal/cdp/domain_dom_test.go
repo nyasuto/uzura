@@ -55,10 +55,10 @@ func navigateAndDrain(t *testing.T, ctx context.Context, conn *websocket.Conn, u
 		"id": 100, "method": "Page.navigate",
 		"params": map[string]string{"url": url},
 	})
-	// Navigate sends: response + 8 lifecycle events (init, frameNavigated,
+	// Navigate sends: response + 9 events (init, executionContextsCleared, frameNavigated,
 	// executionContextCreated, DOMContentLoaded, domContentEventFired,
 	// load, loadEventFired, frameStoppedLoading).
-	for range 9 {
+	for range 10 {
 		readRPC(t, ctx, conn)
 	}
 }

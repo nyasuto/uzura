@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -135,6 +136,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.addSession(sess)
 	defer s.removeSession(sess)
 
+	var lastInput chan struct{} // closed when the latest input was handled
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -153,17 +155,34 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		// Dispatch in a goroutine so long-running handlers
 		// (e.g. Page.navigate with request interception) do not
 		// block the read loop from processing other messages.
-		go func(req Request) {
-			resp, events := s.dispatch(sess, req)
-			resp.SessionID = req.SessionID
-			_ = sess.WriteJSON(resp)
-			for _, evt := range events {
-				if evt.SessionID == "" {
-					evt.SessionID = req.SessionID
-				}
-				_ = sess.WriteJSON(evt)
+		if !strings.HasPrefix(req.Method, "Input.") {
+			go s.handle(sess, req)
+			continue
+		}
+		// Clients send the parts of a click without waiting in between, so
+		// input is handled in the order it arrives.
+		previous, done := lastInput, make(chan struct{})
+		lastInput = done
+		go func() {
+			defer close(done)
+			if previous != nil {
+				<-previous
 			}
-		}(req)
+			s.handle(sess, req)
+		}()
+	}
+}
+
+// handle runs one request and sends the response, then the events it caused.
+func (s *Server) handle(sess *Session, req Request) {
+	resp, events := s.dispatch(sess, req)
+	resp.SessionID = req.SessionID
+	_ = sess.WriteJSON(resp)
+	for _, evt := range events {
+		if evt.SessionID == "" {
+			evt.SessionID = req.SessionID
+		}
+		_ = sess.WriteJSON(evt)
 	}
 }
 
@@ -248,7 +267,7 @@ func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
 					return Response{
 						ID:    req.ID,
 						Error: &RPCError{Code: -32000, Message: err.Error()},
-					}, nil
+					}, events
 				}
 				return Response{ID: req.ID, Result: result}, events
 			}
@@ -277,7 +296,7 @@ func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
 			return Response{
 				ID:    req.ID,
 				Error: &RPCError{Code: -32000, Message: err.Error()},
-			}, nil
+			}, events
 		}
 		return Response{ID: req.ID, Result: result}, events
 	}

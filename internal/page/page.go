@@ -90,6 +90,8 @@ type Page struct {
 	closed             bool
 	enableScripts      bool
 	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
+	vmMu               sync.Mutex // held while Run uses the VM
+	loaderID           string
 }
 
 // Options configures a Page.
@@ -239,6 +241,14 @@ func (p *Page) URL() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.url
+}
+
+// LoaderID identifies the navigation that loaded the current document. It is
+// the ID of the request for the document, or "" before the first navigation.
+func (p *Page) LoaderID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.loaderID
 }
 
 // ResponseHeaders returns the HTTP response headers from the last navigation.

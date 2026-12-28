@@ -104,7 +104,7 @@ func (d *NetworkDomain) sendRequestWillBeSent(sess *Session, evt page.NetworkEve
 
 	_ = sess.SendEvent("Network.requestWillBeSent", map[string]interface{}{
 		"requestId":   evt.RequestID,
-		"loaderId":    "loader-1",
+		"loaderId":    evt.RequestID,
 		"documentURL": evt.URL,
 		"timestamp":   evt.Timestamp,
 		"type":        "Document",
@@ -127,7 +127,7 @@ func (d *NetworkDomain) sendResponseReceived(sess *Session, evt page.NetworkEven
 
 	_ = sess.SendEvent("Network.responseReceived", map[string]interface{}{
 		"requestId": evt.RequestID,
-		"loaderId":  "loader-1",
+		"loaderId":  evt.RequestID,
 		"timestamp": evt.Timestamp,
 		"type":      "Document",
 		"frameId":   "main",

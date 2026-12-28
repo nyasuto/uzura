@@ -25,11 +25,17 @@ const testHTML = `<!DOCTYPE html><html><head><title>Test Page</title></head><bod
 // wired CDP server. It returns the CDP WebSocket endpoint and the HTML server URL.
 func startFullServer(t *testing.T) (wsEndpoint, htmlURL string) {
 	t.Helper()
-
-	htmlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return startServerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(testHTML))
 	}))
+}
+
+// startServerFor is startFullServer for the pages of the given handler.
+func startServerFor(t *testing.T, pages http.Handler) (wsEndpoint, htmlURL string) {
+	t.Helper()
+
+	htmlSrv := httptest.NewServer(pages)
 	t.Cleanup(htmlSrv.Close)
 
 	s := cdp.NewServer(cdp.WithAddr(":0"), cdp.WithBrowserVersion("Uzura/test"))
@@ -109,6 +115,37 @@ func TestPuppeteerConnect(t *testing.T) {
 	wsEndpoint, htmlURL := startFullServer(t)
 	t.Logf("CDP: %s, HTML: %s", wsEndpoint, htmlURL)
 	runNode(t, "puppeteer_test.mjs", wsEndpoint, htmlURL)
+}
+
+// shop is a small site that can only be used by clicking through it.
+func shop() http.Handler {
+	mux := http.NewServeMux()
+	page := func(pattern, title, body string) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, "<!DOCTYPE html><html><head><title>%s</title></head><body>%s</body></html>", title, body)
+		})
+	}
+	page("GET /{$}", "Shop", `<a id="order" href="/order">Order</a>`)
+	page("GET /order", "Order", `<form method="post" action="/bought">
+		<input id="qty" name="qty" required><input id="gift" type="checkbox" name="gift"><label for="gift">Gift</label>
+		<button id="buy">Buy</button></form>
+		<a id="home" href="/">Home</a><a id="hidden" href="/" style="display: none">Hidden</a>`)
+	mux.HandleFunc("POST /bought", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<title>Bought</title><p>qty=%s gift=%s</p><a id="home" href="/">Home</a>`, r.FormValue("qty"), r.FormValue("gift"))
+	})
+	return mux
+}
+
+func TestPuppeteerClick(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not found, skipping puppeteer test")
+	}
+	if _, err := os.Stat(filepath.Join(e2eDir(t), "node_modules")); err != nil {
+		t.Skip("node_modules not found, run 'npm install' in e2e/ first")
+	}
+
+	wsEndpoint, shopURL := startServerFor(t, shop())
+	runNode(t, "puppeteer_click_test.mjs", wsEndpoint, shopURL)
 }
 
 func TestPlaywrightConnect(t *testing.T) {
