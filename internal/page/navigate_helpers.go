@@ -181,7 +181,7 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 	})
 
 	return p.install(ctx, &document{
-		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType, private: private,
+		loaderID: reqID, body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType, private: private,
 	})
 }
 
@@ -225,7 +225,7 @@ func (p *Page) handleFulfill(ctx context.Context, reqID, url string, now func() 
 
 	mimeType := mimeFromHeader(respHeaders)
 	return p.install(ctx, &document{
-		body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true,
+		loaderID: reqID, body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true,
 	})
 }
 

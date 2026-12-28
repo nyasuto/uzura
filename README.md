@@ -86,7 +86,9 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 `interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。`semantic_tree` と同じ `url` と `js` を渡してください。
 
-クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。入力値の検証（`required` など）には未対応です。
+クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。
+
+入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
 ページ本文の上限は 20 MB です（展開後）。超えるページは途中で切らずにエラーにします。
 
@@ -137,7 +139,9 @@ const title = await page.title();
 console.log(title);
 ```
 
-ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。クリックによるページの移動には未対応です。
+ページの script を動かすには `uzura serve --js` で起動します。`page.evaluate()` は `--js` がなくても使えます。
+
+Puppeteer の `page.click()` でリンクやボタンを押すと、`page.waitForNavigation()` で移動を待てます。レイアウトは計算しないので、`getBoundingClientRect()` などが返す位置は、要素を特定するための仮の値です。画面上の見た目の座標を指定したクリック、キーボード入力（`page.type()`）、Playwright の `page.click()` には未対応です。
 
 CDP サーバーには認証がないため、既定では自分のマシン（`127.0.0.1`）からの接続だけを受け付けます。コンテナの外など、別のマシンから使うときは `uzura serve --host 0.0.0.0` で待ち受けを広げ、接続元はファイアウォールなどで制限してください。
 

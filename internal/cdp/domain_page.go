@@ -11,12 +11,12 @@ import (
 
 // PageDomain handles CDP Page domain methods.
 type PageDomain struct {
-	page *page.Page
+	*pageState
 }
 
 // NewPageDomain creates a PageDomain wrapping the given page.
 func NewPageDomain(p *page.Page) *PageDomain {
-	return &PageDomain{page: p}
+	return &PageDomain{pageState: newPageState(p)}
 }
 
 // Register adds Page domain handlers to the registry.
@@ -24,6 +24,8 @@ func (d *PageDomain) Register(r HandlerRegistry) {
 	r.HandleSession("Page.enable", d.enable)
 	r.HandleSession("Page.navigate", d.navigate)
 	r.HandleSession("Page.getFrameTree", d.getFrameTree)
+	r.HandleSession("Page.addScriptToEvaluateOnNewDocument", d.addScript)
+	r.HandleSession("Page.createIsolatedWorld", d.createIsolatedWorld)
 }
 
 func (d *PageDomain) enable(_ *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
@@ -45,7 +47,6 @@ func (d *PageDomain) navigate(sess *Session, params json.RawMessage) (json.RawMe
 	ctx, cancel := context.WithTimeout(sess.ctx, 30*time.Second)
 	defer cancel()
 
-	const frameID = "main"
 	err := d.page.Navigate(ctx, p.URL)
 
 	if err != nil {
@@ -56,100 +57,50 @@ func (d *PageDomain) navigate(sess *Session, params json.RawMessage) (json.RawMe
 		return r, nil, merr
 	}
 
-	// Navigation succeeded — build lifecycle events to send after response.
-	ts := float64(time.Now().UnixMilli()) / 1000.0
-
-	url := d.page.URL()
-	title := ""
-	if doc := d.page.Document(); doc != nil {
-		title = doc.Title()
-	}
-
-	initData, _ := json.Marshal(map[string]interface{}{
-		"frameId":   frameID,
-		"loaderId":  "loader-1",
-		"name":      "init",
-		"timestamp": ts,
-	})
-	ctxCreatedData, _ := json.Marshal(map[string]interface{}{
-		"context": map[string]interface{}{
-			"id":     1,
-			"origin": url,
-			"name":   "",
-			"auxData": map[string]interface{}{
-				"isDefault": true,
-				"type":      "default",
-				"frameId":   frameID,
-			},
-		},
-	})
-
-	frameNavigatedData, _ := json.Marshal(map[string]interface{}{
-		"frame": map[string]interface{}{
-			"id":             frameID,
-			"loaderId":       "loader-1",
-			"url":            url,
-			"securityOrigin": url,
-			"mimeType":       "text/html",
-			"name":           title,
-		},
-		"type": "Navigation",
-	})
-	dclData, _ := json.Marshal(map[string]interface{}{
-		"frameId":   frameID,
-		"loaderId":  "loader-1",
-		"name":      "DOMContentLoaded",
-		"timestamp": ts,
-	})
-	loadData, _ := json.Marshal(map[string]interface{}{
-		"frameId":   frameID,
-		"loaderId":  "loader-1",
-		"name":      "load",
-		"timestamp": ts,
-	})
-	tsData, _ := json.Marshal(map[string]interface{}{"timestamp": ts})
-	stoppedData, _ := json.Marshal(map[string]interface{}{"frameId": frameID})
-
-	events := []Event{
-		{Method: "Page.lifecycleEvent", Params: initData},
-		{Method: "Page.frameNavigated", Params: frameNavigatedData},
-		{Method: "Runtime.executionContextCreated", Params: ctxCreatedData},
-		{Method: "Page.lifecycleEvent", Params: dclData},
-		{Method: "Page.domContentEventFired", Params: tsData},
-		{Method: "Page.lifecycleEvent", Params: loadData},
-		{Method: "Page.loadEventFired", Params: tsData},
-		{Method: "Page.frameStoppedLoading", Params: stoppedData},
-	}
-
 	r, merr := json.Marshal(map[string]interface{}{
 		"frameId":  frameID,
-		"loaderId": "loader-1",
+		"loaderId": d.loaderID(),
 	})
-	return r, events, merr
+	return r, d.navigationEvents(), merr
 }
 
 func (d *PageDomain) getFrameTree(_ *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
-	url := d.page.URL()
-	if url == "" {
-		url = "about:blank"
-	}
-
-	title := ""
-	if doc := d.page.Document(); doc != nil {
-		title = doc.Title()
-	}
-
 	r, err := json.Marshal(map[string]interface{}{
-		"frameTree": map[string]interface{}{
-			"frame": map[string]interface{}{
-				"id":             "main",
-				"url":            url,
-				"loaderId":       "loader-1",
-				"securityOrigin": url,
-				"mimeType":       "text/html",
-				"name":           title,
-			},
-		},
+		"frameTree": map[string]interface{}{"frame": d.frame()},
 	})
 	return r, nil, err
+}
+
+// addScript only registers the world; scripts for new documents are not
+// supported.
+func (d *PageDomain) addScript(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+	var p struct {
+		WorldName string `json:"worldName"`
+	}
+	_ = json.Unmarshal(params, &p)
+
+	r, err := json.Marshal(map[string]interface{}{"identifier": "1"})
+	if err != nil || p.WorldName == "" {
+		return r, nil, err
+	}
+	id, _ := d.world(p.WorldName)
+	return r, []Event{contextCreatedEvent(id, "", p.WorldName)}, nil
+}
+
+func (d *PageDomain) createIsolatedWorld(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
+	var p struct {
+		WorldName string `json:"worldName"`
+	}
+	_ = json.Unmarshal(params, &p)
+
+	id := mainContextID
+	var events []Event
+	if p.WorldName != "" {
+		var created bool
+		if id, created = d.world(p.WorldName); created {
+			events = append(events, contextCreatedEvent(id, "", p.WorldName))
+		}
+	}
+	r, err := json.Marshal(map[string]interface{}{"executionContextId": id})
+	return r, events, err
 }

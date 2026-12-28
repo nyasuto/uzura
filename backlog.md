@@ -44,6 +44,7 @@
 - **実サイトテストが失敗を見逃す。** `internal/mcp/compat_test.go` は、ツールがエラーを返しても警告をログに出すだけで成功になる。全サイトの名前解決に失敗する環境でも `TestCompat_BrowseText` は成功した。
 - **goja の panic 後に残りの script が動かない。** panic した script があると、同じページの後続の script も実行されない。例にしていた `"\u{10ffff}"` は goja の更新で解消した。
 - **`browse` の未知の `format`。** `semantic` などを渡すと、エラーにならず text を返す。
+- **CDP のキーボード入力と Playwright のクリック。** Puppeteer の `page.click()` は動くが、`page.type()` に必要な `Input.dispatchKeyEvent` と、Playwright の `page.click()` は未対応。Playwright は 32 KB を超える script を送るため、WebSocket の読み取り上限で切断される。非同期ジェネレーターは goja が解釈できないので、CDP から来た script では同期の形に置き換えている（`internal/cdp/syntax.go`）。
 - **`interact` の `node:N` の説明。** ツール定義に書かれておらず、AI からは使えることが分からない。
 - **既定の User-Agent。** Chrome 130 のまま固定されている。
 - **互換性の再測定。** 30 サイトの結果は 2026-04-05 のもので、Phase 13 以降の改善も #91 も反映していない。手順は [`docs/site-compat/prompt.md`](docs/site-compat/prompt.md)。

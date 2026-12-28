@@ -121,9 +121,12 @@ func formMethod(form, submitter *dom.Element) string {
 	}
 }
 
-// requestSubmit submits a form the way a user does: the page's submit
-// listeners run first and may cancel it.
+// requestSubmit submits a form the way a user does: the fields must be valid,
+// then the page's submit listeners run and may cancel it.
 func (b *docBinder) requestSubmit(form, submitter *dom.Element) {
+	if !b.validateForm(form, submitter) {
+		return
+	}
 	ev := b.newEvent("submit", true, true)
 	if submitter != nil {
 		_ = ev.Set("submitter", b.wrapElement(submitter))

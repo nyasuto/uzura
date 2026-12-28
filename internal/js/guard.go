@@ -43,6 +43,13 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 	return fn()
 }
 
+// Guard runs fn, which executes a script of the caller, with ctx as its limit.
+// A panic that fn or the runtime raises is returned as an error.
+func (vm *VM) Guard(ctx context.Context, fn func() error) error {
+	defer vm.beginUserAction()()
+	return vm.guard(ctx, fn)
+}
+
 // stopped reports whether the active guard has run out of time.
 func (vm *VM) stopped() bool {
 	return vm.ctx != nil && vm.ctx.Err() != nil

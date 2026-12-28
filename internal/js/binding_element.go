@@ -13,6 +13,9 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 	}
 	obj := b.vm.runtime.NewObject()
 	b.wrappers[el] = obj
+	if b.boxes != nil {
+		_ = obj.SetPrototype(b.boxes.prototype(el))
+	}
 
 	// nodeType = 1 (Element) — required for CDP subtype detection.
 	_ = obj.Set("nodeType", 1)
@@ -128,6 +131,9 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 
 func (b *docBinder) wrapElementList(elems []*dom.Element) goja.Value {
 	obj := b.vm.runtime.NewObject()
+	if b.boxes != nil {
+		_ = obj.SetPrototype(b.boxes.list)
+	}
 
 	_ = obj.DefineAccessorProperty("length", b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 		return b.vm.runtime.ToValue(len(elems))

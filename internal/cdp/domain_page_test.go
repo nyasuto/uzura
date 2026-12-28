@@ -141,7 +141,7 @@ func TestPageNavigate(t *testing.T) {
 	}
 
 	// Read all lifecycle events following the response.
-	events := readAllEvents(t, ctx, conn, 8)
+	events := readAllEvents(t, ctx, conn, 9)
 
 	// Verify key events are present.
 	methodSet := make(map[string]json.RawMessage)
@@ -246,8 +246,8 @@ func TestPageGetFrameTree(t *testing.T) {
 		"method": "Page.navigate",
 		"params": map[string]string{"url": html.URL},
 	})
-	// Consume response + 8 lifecycle events.
-	for range 9 {
+	// Consume response + 9 lifecycle events.
+	for range 10 {
 		readRPC(t, ctx, conn)
 	}
 
@@ -367,7 +367,7 @@ func TestPageNavigateFullFlow(t *testing.T) {
 	}
 
 	// Read all lifecycle events and verify key events are present.
-	events := readAllEvents(t, ctx, conn, 8)
+	events := readAllEvents(t, ctx, conn, 9)
 	methodSet := make(map[string]bool)
 	for _, evt := range events {
 		methodSet[evt.Method] = true

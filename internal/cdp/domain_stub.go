@@ -14,13 +14,14 @@ func registerStubs(s *Server) {
 
 	// Page extras that Puppeteer expects.
 	s.Handle("Page.setLifecycleEventsEnabled", empty)
-	s.HandleSession("Page.addScriptToEvaluateOnNewDocument", handleAddScriptToEvaluateOnNewDocument)
-	s.Handle("Page.createIsolatedWorld", handleCreateIsolatedWorld)
 	s.Handle("Page.setInterceptFileChooserDialog", empty)
 	s.Handle("Page.getNavigationHistory", handleGetNavigationHistory)
 
 	// Runtime extras.
 	s.HandleSession("Runtime.runIfWaitingForDebugger", handleRunIfWaitingForDebugger)
+
+	// Without a layout there is nothing to scroll.
+	s.Handle("DOM.scrollIntoViewIfNeeded", empty)
 
 	// Emulation stubs.
 	s.Handle("Emulation.setDeviceMetricsOverride", empty)
@@ -74,12 +75,6 @@ func handleBrowserGetVersion(s *Server) Handler {
 	}
 }
 
-func handleCreateIsolatedWorld(_ json.RawMessage) (json.RawMessage, error) {
-	return json.Marshal(map[string]interface{}{
-		"executionContextId": 1,
-	})
-}
-
 func handleGetBrowserContexts(_ json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(map[string]interface{}{
 		"browserContextIds": []string{},
@@ -92,62 +87,7 @@ func handleRunIfWaitingForDebugger(_ *Session, _ json.RawMessage) (json.RawMessa
 		return nil, nil, err
 	}
 
-	ctxParams, _ := json.Marshal(map[string]interface{}{
-		"context": map[string]interface{}{
-			"id":     1,
-			"origin": "",
-			"name":   "",
-			"auxData": map[string]interface{}{
-				"isDefault": true,
-				"type":      "default",
-				"frameId":   "main",
-			},
-		},
-	})
-
-	return r, []Event{
-		{Method: "Runtime.executionContextCreated", Params: ctxParams},
-	}, nil
-}
-
-var worldContextID = 2
-
-func handleAddScriptToEvaluateOnNewDocument(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
-	var p struct {
-		WorldName string `json:"worldName"`
-	}
-	_ = json.Unmarshal(params, &p)
-
-	r, err := json.Marshal(map[string]interface{}{
-		"identifier": "1",
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-
-	var events []Event
-
-	if p.WorldName != "" {
-		ctxData, _ := json.Marshal(map[string]interface{}{
-			"context": map[string]interface{}{
-				"id":     worldContextID,
-				"origin": "",
-				"name":   p.WorldName,
-				"auxData": map[string]interface{}{
-					"isDefault": false,
-					"type":      "isolated",
-					"frameId":   "main",
-				},
-			},
-		})
-		events = append(events, Event{
-			Method: "Runtime.executionContextCreated",
-			Params: ctxData,
-		})
-		worldContextID++
-	}
-
-	return r, events, nil
+	return r, []Event{contextCreatedEvent(mainContextID, "", "")}, nil
 }
 
 func handleGetNavigationHistory(_ json.RawMessage) (json.RawMessage, error) {

@@ -24,7 +24,7 @@ type InteractParams struct {
 func InteractTool() Tool {
 	return Tool{
 		Name:        "interact",
-		Description: "ページ上の要素をクリック、フォーム入力、またはフォーム送信する。リンクや送信ボタンで別のページへ移動した場合は navigated に移動先のURLを返すので、続きはそのURLを指定する",
+		Description: "ページ上の要素をクリック、フォーム入力、またはフォーム送信する。リンクや送信ボタンで別のページへ移動した場合は navigated に移動先のURLを返すので、続きはそのURLを指定する。必須項目が空など、ページの入力条件を満たさないフォームは送信せず、項目ごとの理由をエラーで返す",
 		InputSchema: json.RawMessage(`{
 	"type": "object",
 	"properties": {

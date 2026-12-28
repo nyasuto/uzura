@@ -24,7 +24,7 @@ func Setup(s *Server, opts SetupOptions) *page.Page {
 	fetcher := network.NewFetcher(nil)
 	p := page.New(&page.Options{
 		Fetcher:            fetcher,
-		VMOptions:          []js.Option{js.WithConsoleCallback(runtimeDomain.ConsoleCallback())},
+		VMOptions:          []js.Option{js.WithConsoleCallback(runtimeDomain.ConsoleCallback()), js.WithBoxes()},
 		NetworkObserver:    networkDomain.Observer(),
 		RequestInterceptor: fetchDomain.Interceptor(),
 		EnableScripts:      opts.EnableScripts,
@@ -34,12 +34,15 @@ func Setup(s *Server, opts SetupOptions) *page.Page {
 	networkDomain.SetPage(p)
 	fetchDomain.SetPage(p)
 
-	pageDomain := NewPageDomain(p)
-	domDomain := NewDOMDomain(p)
+	pageDomain := &PageDomain{pageState: runtimeDomain.pageState}
+	domDomain := newDOMDomain(runtimeDomain.pageState)
+	inputDomain := newInputDomain(runtimeDomain.pageState)
 
 	// Target domain: manages page targets with session multiplexing.
 	targetDomain := NewTargetDomain(s, func() (*page.Page, error) {
-		newPage := page.New(&page.Options{Fetcher: fetcher, EnableScripts: opts.EnableScripts})
+		newPage := page.New(&page.Options{
+			Fetcher: fetcher, EnableScripts: opts.EnableScripts, VMOptions: []js.Option{js.WithBoxes()},
+		})
 		return newPage, nil
 	})
 
@@ -48,14 +51,16 @@ func Setup(s *Server, opts SetupOptions) *page.Page {
 		rt := NewRuntimeDomain(pg)
 		nd := NewNetworkDomain(pg)
 		fd := NewFetchDomain(pg)
-		pd := NewPageDomain(pg)
-		dd := NewDOMDomain(pg)
+		pd := &PageDomain{pageState: rt.pageState}
+		dd := newDOMDomain(rt.pageState)
+		id := newInputDomain(rt.pageState)
 
 		pg.SetNetworkObserver(nd.Observer())
 		pg.SetRequestInterceptor(fd.Interceptor())
 
 		pd.Register(sc)
 		dd.Register(sc)
+		id.Register(sc)
 		rt.Register(sc)
 		nd.Register(sc)
 		fd.Register(sc)
@@ -67,6 +72,7 @@ func Setup(s *Server, opts SetupOptions) *page.Page {
 	// Register global handlers (used when no sessionId is specified).
 	pageDomain.Register(s)
 	domDomain.Register(s)
+	inputDomain.Register(s)
 	runtimeDomain.Register(s)
 	networkDomain.Register(s)
 	fetchDomain.Register(s)
@@ -84,8 +90,6 @@ func registerScopeStubs(sc *handlerScope) {
 	sc.Handle("Page.setLifecycleEventsEnabled", empty)
 	sc.Handle("Page.setInterceptFileChooserDialog", empty)
 	sc.Handle("Page.getNavigationHistory", handleGetNavigationHistory)
-	sc.Handle("Page.createIsolatedWorld", handleCreateIsolatedWorld)
-	sc.HandleSession("Page.addScriptToEvaluateOnNewDocument", handleAddScriptToEvaluateOnNewDocument)
 	sc.HandleSession("Runtime.runIfWaitingForDebugger", handleRunIfWaitingForDebugger)
 	sc.Handle("Emulation.setDeviceMetricsOverride", empty)
 	sc.Handle("Emulation.setTouchEmulationEnabled", empty)

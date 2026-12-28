@@ -10,13 +10,17 @@ import (
 
 // DOMDomain handles CDP DOM domain methods.
 type DOMDomain struct {
-	page  *page.Page
+	*pageState
 	store *NodeStore
 }
 
 // NewDOMDomain creates a DOMDomain wrapping the given page.
 func NewDOMDomain(p *page.Page) *DOMDomain {
-	return &DOMDomain{page: p, store: NewNodeStore()}
+	return newDOMDomain(newPageState(p))
+}
+
+func newDOMDomain(s *pageState) *DOMDomain {
+	return &DOMDomain{pageState: s, store: NewNodeStore()}
 }
 
 // Register adds DOM domain handlers to the registry.
@@ -29,6 +33,7 @@ func (d *DOMDomain) Register(r HandlerRegistry) {
 	r.HandleSession("DOM.setOuterHTML", d.setOuterHTML)
 	r.HandleSession("DOM.getAttributes", d.getAttributes)
 	r.HandleSession("DOM.describeNode", d.describeNode)
+	r.HandleSession("DOM.resolveNode", d.resolveNode)
 	r.HandleSession("DOM.setAttributeValue", d.setAttributeValue)
 	r.HandleSession("DOM.removeAttribute", d.removeAttribute)
 	r.HandleSession("DOM.requestChildNodes", d.requestChildNodes)
@@ -295,44 +300,6 @@ func (d *DOMDomain) requestChildNodes(sess *Session, params json.RawMessage) (js
 
 	r, _ := json.Marshal(struct{}{})
 	return r, events, nil
-}
-
-func (d *DOMDomain) describeNode(_ *Session, params json.RawMessage) (json.RawMessage, []Event, error) {
-	var p struct {
-		NodeID        int    `json:"nodeId"`
-		BackendNodeID int    `json:"backendNodeId"`
-		ObjectID      string `json:"objectId"`
-		Depth         *int   `json:"depth"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, nil, fmt.Errorf("invalid params: %w", err)
-	}
-
-	// Resolve node from any of the provided identifiers.
-	var n dom.Node
-	if p.NodeID != 0 {
-		n = d.store.Lookup(p.NodeID)
-	} else if p.BackendNodeID != 0 {
-		n = d.store.Lookup(p.BackendNodeID)
-	}
-
-	// If we still don't have a node, try to resolve from the document root.
-	if n == nil && d.page.Document() != nil {
-		n = d.page.Document()
-	}
-
-	if n == nil {
-		return nil, nil, fmt.Errorf("node not found")
-	}
-
-	depth := 0
-	if p.Depth != nil {
-		depth = *p.Depth
-	}
-
-	node := d.serializeNode(n, depth)
-	r, err := json.Marshal(map[string]interface{}{"node": node})
-	return r, nil, err
 }
 
 // serializeNode converts a DOM node to the CDP Node JSON representation.

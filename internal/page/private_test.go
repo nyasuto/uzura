@@ -114,6 +114,7 @@ func TestCallerCanReachLAN(t *testing.T) {
 		<form method="post" action="LAN/x"><input id="in" name="q"><button id="send">go</button></form>
 		<button id="handler" onclick="location.href = 'LAN/x'">x</button>
 		<button id="later" onclick="setTimeout(function() { location.href = 'LAN/x' }, 5)">x</button>
+		<b id="press" onmousedown="location.href = 'LAN/x'">x</b>
 		<input id="oninput" oninput="location.href = 'LAN/x'">`
 	ctx := context.Background()
 	click := func(sel string) func(*testing.T, *Page) (bool, error) {
@@ -135,6 +136,17 @@ func TestCallerCanReachLAN(t *testing.T) {
 		{"submit", func(t *testing.T, p *Page) (bool, error) { return p.Submit(ctx, find(t, p, "#in")) }, "POST/x"},
 		{"click handler", click("#handler"), "GET/x"},
 		{"evaluate", eval(`document.getElementById("link").click()`), "GET/x"},
+		{"script of a CDP client", func(_ *testing.T, p *Page) (bool, error) {
+			return p.Run(ctx, 0, func(vm *js.VM) error {
+				return vm.Guard(ctx, func() error {
+					_, err := vm.EvalRaw(`document.getElementById("link").click()`)
+					return err
+				})
+			})
+		}, "GET/x"},
+		{"mouse button pressed by a CDP client", func(t *testing.T, p *Page) (bool, error) {
+			return p.Run(ctx, 0, func(vm *js.VM) error { return vm.DispatchMouse(ctx, find(t, p, "#press"), "mousedown") })
+		}, "GET/x"},
 		// These are up to the page, not to the caller.
 		{"timer after click", click("#later"), ""},
 		{"input handler", func(t *testing.T, p *Page) (bool, error) { return p.Fill(ctx, find(t, p, "#oninput"), "a") }, ""},
