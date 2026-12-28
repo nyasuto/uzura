@@ -42,12 +42,11 @@ func (d *InputDomain) dispatchMouseEvent(sess *Session, params json.RawMessage) 
 		return nil, nil, fmt.Errorf("invalid params: %w", err)
 	}
 
-	navigated := false
+	var events []Event
 	if p.Button == "left" && (p.Type == "mousePressed" || p.Type == "mouseReleased") {
 		ctx, cancel := context.WithTimeout(sess.ctx, 30*time.Second)
 		defer cancel()
-		var err error
-		navigated, err = d.page.Run(ctx, page.SettleTime, func(vm *js.VM) error {
+		navigated, err := d.page.Run(ctx, page.SettleTime, func(vm *js.VM) error {
 			el := vm.ElementAt(p.X, p.Y)
 			if el == nil {
 				return fmt.Errorf("no element at (%g, %g): there is no layout, so only points from getBoundingClientRect or getClientRects can be clicked", p.X, p.Y)
@@ -57,15 +56,14 @@ func (d *InputDomain) dispatchMouseEvent(sess *Session, params json.RawMessage) 
 			}
 			return d.release(ctx, vm, el)
 		})
+		if navigated {
+			events = d.navigationEvents()
+		}
 		if err != nil {
-			return nil, nil, err
+			return nil, events, err
 		}
 	}
 
-	var events []Event
-	if navigated {
-		events = d.navigationEvents()
-	}
 	r, err := json.Marshal(struct{}{})
 	return r, events, err
 }

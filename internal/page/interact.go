@@ -45,10 +45,7 @@ func (p *Page) Run(ctx context.Context, settle time.Duration, action func(*js.VM
 		return false, err
 	}
 	// The VM is free while the new page loads: an interceptor may need it.
-	if err := p.navigate(ctx, nav, p.URL()); err != nil {
-		return false, err
-	}
-	return true, nil
+	return p.navigate(ctx, nav, p.URL())
 }
 
 func (p *Page) runInVM(ctx context.Context, settle time.Duration, action func(*js.VM) error) (nav *js.Navigation, err error) {

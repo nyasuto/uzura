@@ -185,6 +185,7 @@ func (vm *VM) ElementAt(x, y float64) *dom.Element {
 
 // DispatchMouse delivers a mouse event such as mousedown to el.
 func (vm *VM) DispatchMouse(ctx context.Context, el *dom.Element, eventType string) error {
+	defer vm.beginUserAction()()
 	return vm.act(ctx, func(b *docBinder) error {
 		b.dispatchEvent(el, b.newEvent(eventType, true, true))
 		return nil

@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 	"github.com/nyasuto/uzura/internal/html"
 	"github.com/nyasuto/uzura/internal/js"
+	"github.com/nyasuto/uzura/internal/network"
 )
 
 const (
@@ -34,17 +36,24 @@ type document struct {
 	status   int
 	mimeType string
 	mocked   bool // supplied by an interceptor, not by the network
+	private  bool // came from a private address
 }
 
-// navigate loads nav and the navigations that page scripts chain to it.
-func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) error {
+// navigate loads nav and the navigations that page scripts chain to it. It
+// reports whether the page moved: a script that tries to leave for an address
+// it may not reach has no effect.
+func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) (moved bool, err error) {
 	for hops := 0; ; hops++ {
 		next, err := p.load(ctx, nav, initiator)
+		if nav.ByScript && errors.Is(err, uzerr.ErrPrivateAddress) {
+			p.VM().ReportError(err)
+			return hops > 0, nil
+		}
 		if err != nil || next == nil {
-			return err
+			return err == nil, err
 		}
 		if hops == maxClientRedirects {
-			return fmt.Errorf("navigate %s: %w: scripts kept navigating", next.URL, uzerr.ErrTooManyRedirects)
+			return true, fmt.Errorf("navigate %s: %w: scripts kept navigating", next.URL, uzerr.ErrTooManyRedirects)
 		}
 		initiator = p.URL()
 		nav = next
@@ -74,7 +83,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 		vm = js.New(p.vmOptions...)
 		js.BindDocument(vm, doc)
 		vm.SetURL(d.url)
-		p.runScripts(ctx, vm, d.url)
+		p.runScripts(ctx, vm, d)
 		next = vm.TakeNavigation()
 	}
 
@@ -87,6 +96,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.vm = vm // the previous VM is bound to the previous document
 	p.url = d.url
 	p.loaderID = d.loaderID
+	p.private = d.private
 	p.respHeaders = d.headers
 	p.respStatusCode = d.status
 	p.mu.Unlock()
@@ -101,9 +111,9 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 // runScripts runs the page's scripts within their time limit. The external
 // ones are downloaded in parallel but still run in order. Running out of time
 // leaves the document as it is at that point; it does not fail the load.
-func (p *Page) runScripts(ctx context.Context, vm *js.VM, pageURL string) {
+func (p *Page) runScripts(ctx context.Context, vm *js.VM, d *document) {
 	ctx, cancel := context.WithTimeout(ctx, scriptTimeout)
-	fetches := p.prefetchScripts(ctx, vm.ExternalScripts(), pageURL)
+	fetches := p.prefetchScripts(ctx, vm.ExternalScripts(), d)
 	defer func() {
 		cancel()
 		fetches.workers.Wait() // nothing of this page may outlast its load
@@ -114,21 +124,22 @@ func (p *Page) runScripts(ctx context.Context, vm *js.VM, pageURL string) {
 			return f.wait(ctx)
 		}
 		// An earlier script changed the src or the base URL.
-		return p.fetchScript(ctx, url, pageURL)
+		return p.fetchScript(ctx, url, d)
 	}
 	err := vm.LoadScripts(ctx, loader)
 	if err == nil {
 		err = vm.RunTimers(ctx, SettleTime)
 	}
 	if err != nil {
-		vm.ReportError(fmt.Errorf("scripts of %s stopped: %w", pageURL, err))
+		vm.ReportError(fmt.Errorf("scripts of %s stopped: %w", d.url, err))
 	}
 }
 
 // fetchScript downloads an external script. A request interceptor can block,
 // redirect or replace it, like any other request.
-func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (string, error) {
-	headers := siteHeaders(scriptURL, pageURL)
+func (p *Page) fetchScript(ctx context.Context, scriptURL string, d *document) (string, error) {
+	headers := siteHeaders(scriptURL, d.url)
+	fetcher := p.scriptFetcher(d.private)
 
 	p.mu.Lock()
 	interceptor := p.requestInterceptor
@@ -147,6 +158,7 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 			case InterceptContinue:
 				if result.URL != "" {
 					scriptURL = result.URL
+					fetcher = p.fetcher // chosen by the caller, not by the page
 				}
 				for k, v := range result.Headers {
 					headers[k] = v
@@ -154,7 +166,17 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 			}
 		}
 	}
-	return p.fetcher.FetchScript(ctx, scriptURL, headers)
+	return fetcher.FetchScript(ctx, scriptURL, headers)
+}
+
+// scriptFetcher returns the fetcher for what the scripts of a page request.
+// They cannot use the browser to get at the machine or the network it runs on,
+// unless their page comes from there too, as with a local development server.
+func (p *Page) scriptFetcher(private bool) *network.Fetcher {
+	if private {
+		return p.fetcher
+	}
+	return p.fetcher.PublicOnly()
 }
 
 // interceptScript asks the interceptor about a script. Scripts are fetched in
@@ -190,12 +212,24 @@ func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Head
 	return h
 }
 
-// send issues the request for a navigation.
-func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (*http.Response, error) {
-	if nav.Method == http.MethodPost {
-		return p.fetcher.PostContext(ctx, target, nav.Body, headers)
+// send issues the request for a navigation. private reports whether the
+// response came from a private address.
+func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (resp *http.Response, private bool, err error) {
+	fetcher := p.fetcher
+	// Without page scripts, or if an interceptor chose the target, it is the
+	// caller who wants to go there.
+	if nav.ByScript && p.enableScripts && target == nav.URL {
+		p.mu.Lock()
+		fetcher = p.scriptFetcher(p.private)
+		p.mu.Unlock()
 	}
-	return p.fetcher.FetchContextWithHeaders(ctx, target, headers)
+	ctx, fromPrivate := fetcher.TraceServer(ctx)
+	if nav.Method == http.MethodPost {
+		resp, err = fetcher.PostContext(ctx, target, nav.Body, headers)
+	} else {
+		resp, err = fetcher.FetchContextWithHeaders(ctx, target, headers)
+	}
+	return resp, fromPrivate(), err
 }
 
 // siteHeaders describes a request made by the page at from. Servers use these

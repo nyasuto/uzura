@@ -1,0 +1,121 @@
+package network
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	uzerr "github.com/nyasuto/uzura/internal/errors"
+)
+
+func TestIsPrivateAddr(t *testing.T) {
+	tests := []struct {
+		addr string
+		want bool
+	}{
+		{"127.0.0.1", true},
+		{"10.0.0.1", true},
+		{"172.16.0.1", true},
+		{"172.31.255.255", true},
+		{"192.168.1.1", true},
+		{"169.254.169.254", true}, // cloud metadata
+		{"100.100.0.1", true},     // carrier NAT, Tailscale
+		{"0.0.0.0", true},
+		{"224.0.0.1", true},
+		{"255.255.255.255", true},
+		{"::1", true},
+		{"::", true},
+		{"fc00::1", true},
+		{"fe80::1%eth0", true},
+		{"ff02::1", true},
+		{"::ffff:192.168.1.1", true},
+		{"64:ff9b::c0a8:101", true}, // 192.168.1.1 through NAT64
+		{"2002:c0a8:101::1", true},  // 192.168.1.1 through 6to4
+		{"8.8.8.8", false},
+		{"172.32.0.1", false},
+		{"100.128.0.1", false},
+		{"2606:2800::1", false},
+		{"64:ff9b::808:808", false}, // 8.8.8.8 through NAT64
+	}
+	for _, tt := range tests {
+		if got := IsPrivateAddr(netip.MustParseAddr(tt.addr)); got != tt.want {
+			t.Errorf("IsPrivateAddr(%s) = %v, want %v", tt.addr, got, tt.want)
+		}
+	}
+}
+
+func TestPublicOnly(t *testing.T) {
+	reached := false
+	private := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer private.Close()
+	privateAddr := netip.MustParseAddrPort(private.Listener.Addr().String())
+	var cookie string
+	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/set":
+			http.SetCookie(w, &http.Cookie{Name: "a", Value: "1", Path: "/"})
+		case "/redirect":
+			http.Redirect(w, r, private.URL, http.StatusFound)
+		default:
+			cookie = r.Header.Get("Cookie")
+		}
+	}))
+	defer public.Close()
+
+	ctx := context.Background()
+	f := NewFetcher(&FetcherOptions{
+		EnableCookies: true,
+		IsPrivate:     func(ap netip.AddrPort) bool { return ap == privateAddr },
+	})
+	get := func(f *Fetcher, url string) error {
+		resp, err := f.FetchContext(ctx, url)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	// Leave an open connection behind that the restricted fetcher must not use.
+	if err := get(f, private.URL); err != nil || !reached {
+		t.Fatalf("unrestricted: reached = %v, err = %v", reached, err)
+	}
+	reached = false
+
+	start := time.Now()
+	for _, url := range []string{private.URL, public.URL + "/redirect"} {
+		if err := get(f.PublicOnly(), url); !errors.Is(err, uzerr.ErrPrivateAddress) {
+			t.Errorf("GET %s: err = %v, want ErrPrivateAddress", url, err)
+		}
+		if _, err := f.PublicOnly().PostContext(ctx, url, nil, nil); !errors.Is(err, uzerr.ErrPrivateAddress) {
+			t.Errorf("POST %s: err = %v, want ErrPrivateAddress", url, err)
+		}
+	}
+	if reached {
+		t.Error("the private server was reached")
+	}
+	if d := time.Since(start); d >= retryBaseDelay {
+		t.Errorf("took %v: a rejected address must not be retried", d)
+	}
+
+	// Cookies are shared.
+	if err := get(f, public.URL+"/set"); err != nil {
+		t.Fatal(err)
+	}
+	if err := get(f.PublicOnly(), public.URL+"/show"); err != nil || cookie != "a=1" {
+		t.Errorf("cookie = %q, err = %v", cookie, err)
+	}
+}
+
+func TestPublicOnlyDefault(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	for _, url := range []string{srv.URL, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)} {
+		if _, err := NewFetcher(nil).PublicOnly().FetchContext(context.Background(), url); !errors.Is(err, uzerr.ErrPrivateAddress) {
+			t.Errorf("%s: err = %v, want ErrPrivateAddress", url, err)
+		}
+	}
+}

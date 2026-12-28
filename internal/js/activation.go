@@ -26,6 +26,7 @@ var (
 // request is available from TakeNavigation. If invalid fields keep a form from
 // being submitted, the error is a *ValidationError.
 func (vm *VM) Click(ctx context.Context, el *dom.Element) error {
+	defer vm.beginUserAction()()
 	return vm.act(ctx, func(b *docBinder) error {
 		if isDisabled(el) {
 			return ErrDisabled
@@ -59,6 +60,7 @@ func (vm *VM) Fill(ctx context.Context, el *dom.Element, value string) error {
 // Submit submits the form that el is, or belongs to, like pressing Enter.
 // It fails with a *ValidationError if fields of the form are invalid.
 func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
+	defer vm.beginUserAction()()
 	return vm.act(ctx, func(b *docBinder) error {
 		form := el
 		if el.LocalName() != "form" {
@@ -78,6 +80,13 @@ func (vm *VM) Submit(ctx context.Context, el *dom.Element) error {
 		}
 		return b.submitting(func() { b.requestSubmit(form, nil) })
 	})
+}
+
+// beginUserAction marks the navigations requested until the returned function
+// is called as wanted by the caller. Timers that run later do not count.
+func (vm *VM) beginUserAction() (end func()) {
+	vm.userAction = true
+	return func() { vm.userAction = false }
 }
 
 func (vm *VM) act(ctx context.Context, fn func(*docBinder) error) error {
