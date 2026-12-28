@@ -196,13 +196,11 @@ func (p *Page) interceptScript(ctx context.Context, interceptor RequestIntercept
 	})
 }
 
-// navigationHeaders returns the headers that say where a request comes from.
+// navigationHeaders returns the headers that say where a request comes from. A
+// navigation that the caller asked for comes from nowhere, like a URL typed
+// into a browser: the site must not learn which page was open before.
 func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Header {
 	if initiator == "" {
-		// Set Referer header from current page URL (browser-like behavior).
-		if prev := p.URL(); prev != "" {
-			return http.Header{"Referer": {prev}}
-		}
 		return nil
 	}
 	h := siteHeaders(nav.URL, initiator)
