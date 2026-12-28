@@ -89,7 +89,10 @@ type Page struct {
 	closeObserver      CloseObserver
 	closed             bool
 	disableScripts     bool
-	scriptInterceptMu  sync.Mutex // held while the interceptor handles a script
+	subresourceMu      sync.Mutex // held while the interceptor handles a script or its request
+	private            bool       // see document.private
+	localStorage       *js.Storage
+	sessionStorage     *js.Storage
 }
 
 // Options configures a Page.
@@ -101,6 +104,9 @@ type Options struct {
 	// DisableScripts turns off the scripts contained in pages. Scripts passed
 	// to the VM by the caller still work.
 	DisableScripts bool
+	// LocalStorage is what localStorage works on. Pages that share cookies
+	// should share it too. If nil, the page has its own.
+	LocalStorage *js.Storage
 }
 
 // New creates a new Page with the given options.
@@ -111,6 +117,7 @@ func New(opts *Options) *Page {
 	var obs NetworkObserver
 	var intercept RequestInterceptor
 	disableScripts := false
+	var localStorage *js.Storage
 	if opts != nil {
 		if opts.Fetcher != nil {
 			f = opts.Fetcher
@@ -119,9 +126,13 @@ func New(opts *Options) *Page {
 		obs = opts.NetworkObserver
 		intercept = opts.RequestInterceptor
 		disableScripts = opts.DisableScripts
+		localStorage = opts.LocalStorage
 	}
 	if f == nil {
 		f = network.NewFetcher(nil)
+	}
+	if localStorage == nil {
+		localStorage = js.NewStorage()
 	}
 	// Page scripts log on their own; stdout belongs to the program's output
 	// (the MCP protocol, for one), so they write to stderr unless told otherwise.
@@ -137,6 +148,8 @@ func New(opts *Options) *Page {
 		networkObserver:    obs,
 		requestInterceptor: intercept,
 		disableScripts:     disableScripts,
+		localStorage:       localStorage,
+		sessionStorage:     js.NewStorage(),
 	}
 }
 
@@ -170,6 +183,9 @@ func (p *Page) Close() error {
 	p.closed = true
 	obs := p.closeObserver
 	cancel := p.cancel
+	if p.vm != nil {
+		p.vm.Close()
+	}
 	p.vm = nil
 	p.doc = nil
 	p.url = ""
@@ -256,11 +272,7 @@ func (p *Page) VM() *js.VM {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.vm == nil {
-		p.vm = js.New(p.vmOptions...)
-		if p.doc != nil {
-			js.BindDocument(p.vm, p.doc)
-			p.vm.SetURL(p.url)
-		}
+		p.vm = p.newVM(p.doc, p.url, p.private)
 	}
 	return p.vm
 }

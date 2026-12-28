@@ -15,7 +15,9 @@ import (
 func TestOnRequestContinue(t *testing.T) {
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path == "/" { // the browser also asks for /favicon.ico
+			gotAuth = r.Header.Get("Authorization")
+		}
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html><body>ok</body></html>"))
 	}))

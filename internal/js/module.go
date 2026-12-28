@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 
 	"github.com/dop251/goja"
+	"github.com/nyasuto/uzura/internal/dom"
 )
 
 const (
@@ -55,6 +57,17 @@ func newModuleMap(vm *VM, load ScriptLoader) *moduleMap {
 	}
 }
 
+// readImportMap applies the first <script type="importmap"> of doc.
+func (m *moduleMap) readImportMap(doc *dom.Document) (err error) {
+	for _, s := range doc.GetElementsByTagName("script") {
+		if strings.EqualFold(strings.TrimSpace(s.GetAttribute("type")), "importmap") {
+			m.imports, err = parseImportMap(s.TextContent())
+			break
+		}
+	}
+	return err
+}
+
 // runExternal loads and runs the module at url, and what it imports.
 func (m *moduleMap) runExternal(ctx context.Context, url string) error {
 	return m.evaluate(m.fetch(ctx, url, true))
@@ -74,7 +87,9 @@ func (m *moduleMap) runInline(ctx context.Context, src string) error {
 // evaluate waits for a module and runs it. The error is what it threw, if
 // anything.
 func (m *moduleMap) evaluate(rec *moduleRecord) error {
-	return m.vm.try(func() { m.run(rec) })
+	run, _ := goja.AssertFunction(m.vm.runtime.ToValue(func(goja.FunctionCall) goja.Value { return m.run(rec) }))
+	_, err := run(goja.Undefined())
+	return err
 }
 
 // fetch returns the record of a module, and starts to load it and everything
@@ -171,11 +186,7 @@ func (m *moduleMap) require(from string) func(goja.FunctionCall) goja.Value {
 		if err != nil {
 			panic(m.vm.runtime.NewTypeError(err.Error()))
 		}
-		ctx := m.vm.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		return m.run(m.fetch(ctx, target, false))
+		return m.run(m.fetch(m.vm.scriptContext(), target, false))
 	}
 }
 

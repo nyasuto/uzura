@@ -46,6 +46,14 @@ func (vm *VM) stopped() bool {
 	return vm.ctx != nil && vm.ctx.Err() != nil
 }
 
+// scriptContext is the limit for what page code does right now.
+func (vm *VM) scriptContext() context.Context {
+	if vm.ctx != nil {
+		return vm.ctx
+	}
+	return vm.life
+}
+
 // EvalContext is Eval with a limit: the script is interrupted when ctx is done.
 func (vm *VM) EvalContext(ctx context.Context, src string) (result interface{}, err error) {
 	err = vm.guard(ctx, func() error {

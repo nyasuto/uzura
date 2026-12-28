@@ -3,6 +3,7 @@ package js
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -82,11 +83,12 @@ func (vm *VM) ExternalScripts() []string {
 func runnableScripts(doc *dom.Document) []*dom.Element {
 	var now, deferred []*dom.Element
 	for _, s := range doc.GetElementsByTagName("script") {
-		if !isClassicScript(s) {
+		kind := kindOf(s)
+		if kind == notScript {
 			continue
 		}
 		external := s.HasAttribute("src")
-		if s.HasAttribute("defer") || (external && s.HasAttribute("async")) {
+		if kind == moduleScript || s.HasAttribute("defer") || (external && s.HasAttribute("async")) {
 			deferred = append(deferred, s)
 		} else {
 			now = append(now, s)
@@ -96,8 +98,15 @@ func runnableScripts(doc *dom.Document) []*dom.Element {
 }
 
 func executeScripts(vm *VM, doc *dom.Document, load ScriptLoader) []error {
+	scripts := runnableScripts(doc)
 	var errs []error
-	for _, s := range runnableScripts(doc) {
+	if slices.ContainsFunc(scripts, func(s *dom.Element) bool { return kindOf(s) == moduleScript }) {
+		vm.modules = newModuleMap(vm, load)
+		if err := vm.modules.readImportMap(doc); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, s := range scripts {
 		if load == nil && s.HasAttribute("src") {
 			continue
 		}
@@ -111,19 +120,32 @@ func executeScripts(vm *VM, doc *dom.Document, load ScriptLoader) []error {
 	return errs
 }
 
-// isClassicScript reports whether a <script> holds JavaScript that can run
-// here, rather than a module or a data block such as JSON.
-func isClassicScript(s *dom.Element) bool {
+type scriptKind int
+
+const (
+	notScript scriptKind = iota
+	classicScript
+	moduleScript
+)
+
+// kindOf tells the scripts that can run here from data blocks such as JSON.
+func kindOf(s *dom.Element) scriptKind {
 	if closestElement(s, "template") != nil {
-		return false
+		return notScript
 	}
 	t := strings.ToLower(strings.TrimSpace(s.GetAttribute("type")))
 	switch t {
+	case "module":
+		return moduleScript
 	case "", "text/javascript", "application/javascript", "text/ecmascript",
 		"application/ecmascript", "application/x-javascript", "text/x-javascript":
-		return true
+		// Such a script is the replacement for browsers without modules.
+		if s.HasAttribute("nomodule") {
+			return notScript
+		}
+		return classicScript
 	}
-	return false
+	return notScript
 }
 
 func execScript(vm *VM, s *dom.Element, load ScriptLoader) error {
@@ -134,12 +156,18 @@ func execScript(vm *VM, s *dom.Element, load ScriptLoader) error {
 		if err != nil {
 			return err
 		}
-		if code, err = load(vm.ctx, u.String()); err != nil {
+		if vm.modules != nil && kindOf(s) == moduleScript {
+			return vm.modules.runExternal(vm.scriptContext(), u.String())
+		}
+		if code, err = load(vm.scriptContext(), u.String()); err != nil {
 			return err
 		}
 	}
 	if code == "" {
 		return nil
+	}
+	if vm.modules != nil && kindOf(s) == moduleScript {
+		return vm.modules.runInline(vm.scriptContext(), code)
 	}
 	prog, err := goja.Compile(name, code, false)
 	if err != nil {

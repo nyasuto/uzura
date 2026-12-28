@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	uzerr "github.com/nyasuto/uzura/internal/errors"
@@ -55,23 +57,14 @@ type Fetcher struct {
 	userAgent  string
 	obeyRobots bool
 	robots     robotsCache
+
+	publicOnce sync.Once
+	public     *http.Transport // see publicTransport
 }
 
-// NewFetcher creates a new Fetcher with the given options.
-// If opts is nil, defaults are used.
-func NewFetcher(opts *FetcherOptions) *Fetcher {
-	ua := DefaultUserAgent
-	timeout := DefaultTimeout
-
-	if opts != nil {
-		if opts.UserAgent != "" {
-			ua = opts.UserAgent
-		}
-		if opts.Timeout > 0 {
-			timeout = opts.Timeout
-		}
-	}
-
+// newTransport returns a transport with browser-like TLS settings. control, if
+// not nil, can refuse a connection by the address it is about to go to.
+func newTransport(control func(network, address string, c syscall.RawConn) error) *http.Transport {
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		CipherSuites: []uint16{
@@ -97,6 +90,7 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
+			Control:   control,
 		}).DialContext,
 		MaxIdleConns:        100,
 		IdleConnTimeout:     90 * time.Second,
@@ -106,9 +100,26 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 	// Enable HTTP/2 support via ALPN negotiation.
 	// Error is ignored since it only fails with incompatible transport settings.
 	_ = http2.ConfigureTransport(transport)
+	return transport
+}
+
+// NewFetcher creates a new Fetcher with the given options.
+// If opts is nil, defaults are used.
+func NewFetcher(opts *FetcherOptions) *Fetcher {
+	ua := DefaultUserAgent
+	timeout := DefaultTimeout
+
+	if opts != nil {
+		if opts.UserAgent != "" {
+			ua = opts.UserAgent
+		}
+		if opts.Timeout > 0 {
+			timeout = opts.Timeout
+		}
+	}
 
 	client := &http.Client{
-		Transport: transport,
+		Transport: newTransport(nil),
 		Timeout:   timeout,
 		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
 			// Count per request chain: the client outlives a single navigation.
@@ -194,6 +205,16 @@ func (f *Fetcher) doFetch(ctx context.Context, url string, extraHeaders http.Hea
 }
 
 func (f *Fetcher) doRequest(ctx context.Context, method, url string, body io.Reader, extraHeaders http.Header) (*http.Response, error) {
+	req, err := f.newRequest(ctx, method, url, body, extraHeaders)
+	if err != nil {
+		return nil, err
+	}
+	return f.client.Do(req)
+}
+
+// newRequest builds a request with the headers of a browser navigation, which
+// extraHeaders may override.
+func (f *Fetcher) newRequest(ctx context.Context, method, url string, body io.Reader, extraHeaders http.Header) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
@@ -214,8 +235,7 @@ func (f *Fetcher) doRequest(ctx context.Context, method, url string, body io.Rea
 			req.Header.Set(k, v)
 		}
 	}
-
-	return f.client.Do(req)
+	return req, nil
 }
 
 // isRetryable returns true for transient network errors worth retrying.

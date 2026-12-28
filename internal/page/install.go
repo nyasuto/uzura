@@ -33,6 +33,7 @@ type document struct {
 	status   int
 	mimeType string
 	mocked   bool // supplied by an interceptor, not by the network
+	private  bool // comes from this machine or the local network
 }
 
 // navigate loads nav and the navigations that page scripts chain to it.
@@ -70,9 +71,7 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	var vm *js.VM
 	var next *js.Navigation
 	if runScripts && js.HasPageCode(doc) {
-		vm = js.New(p.vmOptions...)
-		js.BindDocument(vm, doc)
-		vm.SetURL(d.url)
+		vm = p.newVM(doc, d.url, d.private)
 		p.runScripts(ctx, vm, d.url)
 		next = vm.TakeNavigation()
 	}
@@ -80,9 +79,16 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
+		if vm != nil {
+			vm.Close()
+		}
 		return nil, ErrPageClosed
 	}
+	if p.vm != nil {
+		p.vm.Close()
+	}
 	p.doc = doc
+	p.private = d.private
 	p.vm = vm // the previous VM is bound to the previous document
 	p.url = d.url
 	p.respHeaders = d.headers
@@ -132,7 +138,7 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 	interceptor := p.requestInterceptor
 	p.mu.Unlock()
 	if interceptor != nil {
-		result, err := p.interceptScript(ctx, interceptor, scriptURL)
+		result, err := p.interceptSubresource(ctx, interceptor, http.MethodGet, scriptURL)
 		if err != nil {
 			return "", fmt.Errorf("script %s: intercept: %w", scriptURL, err)
 		}
@@ -155,18 +161,19 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 	return p.fetcher.FetchScript(ctx, scriptURL, headers)
 }
 
-// interceptScript asks the interceptor about a script. Scripts are fetched in
-// parallel, but an interceptor only ever has to handle one request at a time.
-func (p *Page) interceptScript(ctx context.Context, interceptor RequestInterceptor, scriptURL string) (*InterceptResult, error) {
-	p.scriptInterceptMu.Lock()
-	defer p.scriptInterceptMu.Unlock()
+// interceptSubresource asks the interceptor about a script or a request made by
+// one. These run in parallel, but an interceptor only ever has to handle one of
+// them at a time.
+func (p *Page) interceptSubresource(ctx context.Context, interceptor RequestInterceptor, method, target string) (*InterceptResult, error) {
+	p.subresourceMu.Lock()
+	defer p.subresourceMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return interceptor(ctx, InterceptedRequest{
 		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
-		URL:       scriptURL,
-		Method:    http.MethodGet,
+		URL:       target,
+		Method:    method,
 		Stage:     StageRequest,
 	})
 }

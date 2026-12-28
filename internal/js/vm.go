@@ -34,7 +34,8 @@ type VM struct {
 	life    context.Context    // ends with Close
 	endLife context.CancelFunc // see Close
 
-	local, session *Storage // see SetStorage
+	local, session *Storage   // see SetStorage
+	modules        *moduleMap // set when the scripts of the document run
 }
 
 // Option configures a VM.

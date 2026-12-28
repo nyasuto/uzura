@@ -5,6 +5,7 @@ import (
 	"net/http/cookiejar"
 	"sync"
 
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 	"github.com/nyasuto/uzura/internal/page"
 )
@@ -16,6 +17,7 @@ type BrowserContext struct {
 	mu        sync.Mutex
 	browser   *Browser
 	fetcher   *network.Fetcher
+	storage   *js.Storage // localStorage of the pages
 	pages     []*page.Page
 	isDefault bool
 	closed    bool
@@ -37,12 +39,13 @@ func newBrowserContext(b *Browser, isDefault bool) *BrowserContext {
 	return &BrowserContext{
 		browser:   b,
 		fetcher:   network.NewFetcher(fetchOpts),
+		storage:   js.NewStorage(),
 		isDefault: isDefault,
 	}
 }
 
 // NewPage creates a new Page within this context.
-// The page shares the context's cookie jar.
+// The page shares the cookies and the localStorage of the context.
 func (c *BrowserContext) NewPage() (*page.Page, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -65,7 +68,8 @@ func (c *BrowserContext) NewPage() (*page.Page, error) {
 	}
 
 	p := page.New(&page.Options{
-		Fetcher: c.fetcher,
+		Fetcher:      c.fetcher,
+		LocalStorage: c.storage,
 	})
 	p.SetCloseObserver(func(_ *page.Page) {
 		c.browser.releasePage()

@@ -39,6 +39,19 @@ func (vm *VM) TakeNavigation() *Navigation {
 // ResolveURL resolves a URL found in the page. Only http and https are
 // supported.
 func (vm *VM) ResolveURL(raw string) (*url.URL, error) {
+	ref, err := parseReference(raw)
+	if err != nil {
+		return nil, err
+	}
+	u := vm.baseURL().ResolveReference(ref)
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("unsupported URL %q", raw)
+	}
+	return u, nil
+}
+
+// baseURL returns what relative URLs in the page are relative to.
+func (vm *VM) baseURL() *url.URL {
 	base := vm.currentURL()
 	if vm.binder != nil {
 		for _, el := range vm.binder.doc.GetElementsByTagName("base") {
@@ -50,15 +63,7 @@ func (vm *VM) ResolveURL(raw string) (*url.URL, error) {
 			}
 		}
 	}
-	ref, err := parseReference(raw)
-	if err != nil {
-		return nil, err
-	}
-	u := base.ResolveReference(ref)
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("unsupported URL %q", raw)
-	}
-	return u, nil
+	return base
 }
 
 func parseReference(raw string) (*url.URL, error) {

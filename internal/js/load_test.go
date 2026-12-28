@@ -18,11 +18,12 @@ func TestLoadScriptsOrder(t *testing.T) {
 		</script>
 		<script type="application/json">{"not": "code"}</script>
 		<script type="module">console.log("module");</script>
+		<script nomodule>console.log("nomodule");</script>
 		<template><script>console.log("template");</script></template>
 		<script>undefinedFunction();</script>
 		<script>console.log("after error");</script>`)
 	got := console.String()
-	want := []string{"inline loading", "after error", "ERROR: Uncaught ReferenceError", "ready interactive", "load complete", "onload"}
+	want := []string{"inline loading", "after error", "module", "ERROR: Uncaught ReferenceError", "ready interactive", "load complete", "onload"}
 	last := -1
 	for _, w := range want {
 		i := strings.Index(got, w)
@@ -31,7 +32,7 @@ func TestLoadScriptsOrder(t *testing.T) {
 		}
 		last = i
 	}
-	for _, bad := range []string{"module", "template", "SyntaxError"} {
+	for _, bad := range []string{"template", "nomodule", "SyntaxError"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("console contains %q:\n%s", bad, got)
 		}

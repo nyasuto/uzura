@@ -14,6 +14,10 @@ var (
 	// ErrTooManyRedirects indicates the redirect limit was exceeded.
 	ErrTooManyRedirects = errors.New("too many redirects")
 
+	// ErrPrivateAddress indicates that a page from the internet tried to reach
+	// this machine or the local network.
+	ErrPrivateAddress = errors.New("private address is not reachable for this page")
+
 	// ErrInvalidSelector indicates a malformed CSS selector string.
 	ErrInvalidSelector = errors.New("invalid CSS selector")
 )

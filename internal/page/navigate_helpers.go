@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"time"
 
@@ -92,7 +93,11 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 		}
 	}
 
-	resp, err := p.send(ctx, nav, fetchURL, headerOverrides)
+	private := false
+	resp, err := p.send(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// Called for every redirect; the last one delivers the document.
+		GotConn: func(info httptrace.GotConnInfo) { private = isPrivatePeer(info.Conn) },
+	}), nav, fetchURL, headerOverrides)
 	if err != nil {
 		p.emitFailed(reqID, url, now(), err.Error())
 		return nil, fmt.Errorf("navigate %s: %w", url, err)
@@ -180,7 +185,7 @@ func (p *Page) load(ctx context.Context, nav *js.Navigation, initiator string) (
 	})
 
 	return p.install(ctx, &document{
-		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType,
+		body: bodyBytes, url: docURL, headers: respHeaders, status: statusCode, mimeType: mimeType, private: private,
 	})
 }
 
@@ -224,7 +229,7 @@ func (p *Page) handleFulfill(ctx context.Context, reqID, url string, now func() 
 
 	mimeType := mimeFromHeader(respHeaders)
 	return p.install(ctx, &document{
-		body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true,
+		body: result.ResponseBody, url: url, headers: respHeaders, status: statusCode, mimeType: mimeType, mocked: true, private: isPrivateURL(url),
 	})
 }
 
