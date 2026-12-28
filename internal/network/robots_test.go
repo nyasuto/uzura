@@ -124,7 +124,7 @@ func TestObeyRobots(t *testing.T) {
 			}
 			return err
 		}(),
-		"script": func() error { _, err := f.FetchScript(ctx, srv.URL+"/secret", nil); return err }(),
+		"script": func() error { _, _, err := f.FetchScript(ctx, srv.URL+"/secret", nil); return err }(),
 	} {
 		if !errors.Is(err, uzerr.ErrRobotsDisallowed) {
 			t.Errorf("%s: err = %v, want ErrRobotsDisallowed", name, err)
