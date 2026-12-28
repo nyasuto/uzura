@@ -404,3 +404,24 @@ func TestBrowse_DefaultFormatIsText(t *testing.T) {
 		t.Errorf("text output should contain 'Default format test', got: %s", text)
 	}
 }
+
+// TestBrowse_EmptiedPage checks that a script cannot crash the server by taking
+// the root element out of its page.
+func TestBrowse_EmptiedPage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<p>text</p><script>document.createElement("div").appendChild(document.documentElement)</script>`)
+	}))
+	defer ts.Close()
+
+	for _, format := range []string{"text", "html", "json", "markdown"} {
+		t.Run(format, func(t *testing.T) {
+			s := NewServer()
+			RegisterBrowseTool(s)
+			_, result := callTool(s, "browse", fmt.Sprintf(`{"url":%q,"js":true,"format":%q}`, ts.URL, format))
+			if result.IsError {
+				t.Errorf("error: %s", result.Content[0].Text)
+			}
+		})
+	}
+}

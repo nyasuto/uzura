@@ -100,7 +100,8 @@ func (d *Document) TextContent() string {
 // SetTextContent for Document is a no-op per spec.
 func (d *Document) SetTextContent(text string) {}
 
-// DocumentElement returns the root <html> element, or nil.
+// DocumentElement returns the root <html> element, or nil: a script can take it
+// out. To read all of a page, pass the Document itself, which is never nil.
 func (d *Document) DocumentElement() *Element {
 	for c := d.firstChild; c != nil; c = c.NextSibling() {
 		if e, ok := c.(*Element); ok && e.LocalName() == "html" {

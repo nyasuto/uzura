@@ -62,7 +62,7 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 	case "markdown":
 		output = markdown.RenderWithFallback(doc, p.URL())
 	default: // "text"
-		output = dom.CleanTextContent(doc.DocumentElement())
+		output = dom.CleanTextContent(doc)
 	}
 
 	// Apply default max length if not specified
@@ -88,7 +88,10 @@ func handleBrowse(session *PageSession, arguments json.RawMessage) (*ToolCallRes
 }
 
 func serializeDocJSON(doc *dom.Document) string {
-	result := docToMap(doc.DocumentElement())
+	result := map[string]any{}
+	if root := doc.DocumentElement(); root != nil {
+		result = docToMap(root)
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Sprintf(`{"error":%q}`, err.Error())

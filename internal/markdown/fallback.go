@@ -57,7 +57,7 @@ func FindContentRegion(doc *dom.Document) dom.Node {
 	if body := doc.Body(); body != nil {
 		return body
 	}
-	return doc.DocumentElement()
+	return doc
 }
 
 // pickLargest returns the element with the longest text content.
@@ -118,7 +118,7 @@ func RenderWithFallback(doc *dom.Document, pageURL string) string {
 	cloned, ok := doc.CloneNode(true).(*dom.Document)
 	if !ok {
 		meta.SPADetected = spaDetected
-		return FormatFrontmatter(meta) + "\n" + doc.DocumentElement().TextContent()
+		return FormatFrontmatter(meta) + "\n" + dom.CleanTextContent(doc)
 	}
 
 	Clean(cloned, false) // don't strip layout tags yet — we need them for region detection
