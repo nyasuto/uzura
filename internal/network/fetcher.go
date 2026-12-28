@@ -194,7 +194,7 @@ func (f *Fetcher) FetchContextWithHeaders(ctx context.Context, url string, extra
 			// Retry on server errors (503 Service Unavailable, 429 Too Many Requests)
 			if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
 				if attempt < MaxRetries {
-					io.Copy(io.Discard, resp.Body) //nolint:errcheck // drain body before retry
+					io.CopyN(io.Discard, resp.Body, maxDrainSize) //nolint:errcheck // drain body before retry
 					resp.Body.Close()
 					lastErr = fmt.Errorf("fetching %s: HTTP %d", url, resp.StatusCode)
 					continue

@@ -18,6 +18,9 @@ var (
 	// that is not on the public internet.
 	ErrPrivateAddress = errors.New("page scripts may not reach private addresses")
 
+	// ErrBodyTooLarge indicates a response body exceeded the size limit.
+	ErrBodyTooLarge = errors.New("response body too large")
+
 	// ErrInvalidSelector indicates a malformed CSS selector string.
 	ErrInvalidSelector = errors.New("invalid CSS selector")
 )

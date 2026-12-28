@@ -1,8 +1,10 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/nyasuto/uzura/internal/dom"
 	"github.com/nyasuto/uzura/internal/html"
@@ -38,7 +40,14 @@ func (f *Fetcher) LoadDocumentContext(ctx context.Context, url string) (*dom.Doc
 		return nil, fmt.Errorf("decoding %s: %w", url, err)
 	}
 
-	doc, err := html.Parse(reader)
+	// Read everything first so that an oversized body is refused before the
+	// costly parse.
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", url, err)
+	}
+
+	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", url, err)
 	}
