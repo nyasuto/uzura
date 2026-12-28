@@ -61,12 +61,17 @@ func TestRetryDropsEndlessBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	resp, err := NewFetcher(&FetcherOptions{Timeout: 10 * time.Second}).Fetch(srv.URL)
+	const timeout = 10 * time.Second // ends the reading of the first answer if nothing else does
+	start := time.Now()
+	resp, err := NewFetcher(&FetcherOptions{Timeout: timeout}).Fetch(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if n := calls.Load(); resp.StatusCode != http.StatusOK || n != 2 {
 		t.Errorf("status %d after %d requests, want 200 after 2", resp.StatusCode, n)
+	}
+	if d := time.Since(start); d > timeout/2 {
+		t.Errorf("took %v, so the first answer was read until the timeout", d)
 	}
 }

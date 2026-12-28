@@ -25,7 +25,8 @@ go test -tags compat -run TestCompat ./internal/mcp/ -v -count=1  # 実サイト
 cmd/uzura ─┬─ mcp ──┐
            ├─ cdp ──┼─ page ─┬─ js ─────── dom
            └─ fetch ┘        ├─ css ────── dom
-                             └─ network ── html ── dom
+                             ├─ html ───── dom
+                             └─ network
 ```
 
 - `internal/page` が読み込み、script 実行、クリック、フォーム送信をまとめる。MCP と CDP で共通の動作はここに置く。

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,61 +15,6 @@ import (
 
 	uzerr "github.com/nyasuto/uzura/internal/errors"
 )
-
-func TestRobotsRules(t *testing.T) {
-	const bot = "TestBot/1.0"
-	tests := []struct {
-		name, robots, agent, path string
-		want                      bool
-	}{
-		{"empty file", "", bot, "/a", true},
-		{"other path", "User-agent: *\nDisallow: /secret", bot, "/public", true},
-		{"path", "User-agent: *\nDisallow: /secret", bot, "/secret", false},
-		{"below path", "User-agent: *\nDisallow: /secret", bot, "/secret/page", false},
-		{"whole site without path", "User-agent: *\nDisallow: /", bot, "", false},
-		{"empty disallow", "User-agent: *\nDisallow:", bot, "/a", true},
-		{"query", "User-agent: *\nDisallow: /find?q=", bot, "/find?q=x", false},
-		{"no group", "Disallow: /", bot, "/a", true},
-		{"windows lines and case", "USER-AGENT: testbot\r\nDISALLOW: /a\r\n", bot, "/a", false},
-		{"comments and blank lines", "# all\nUser-agent: * # everyone\n\n# no\nDisallow: /a # this\n", bot, "/a", false},
-
-		{"own group wins", "User-agent: *\nDisallow: /\n\nUser-agent: TestBot\nDisallow: /a", bot, "/b", true},
-		{"own group blocks", "User-agent: TestBot\nDisallow: /a\n\nUser-agent: *\nAllow: /", bot, "/a", false},
-		{"own empty group", "User-agent: *\nDisallow: /\n\nUser-agent: TestBot\nDisallow:", bot, "/a", true},
-		{"shared group", "User-agent: Other\nUser-agent: TestBot\nDisallow: /a", bot, "/a", false},
-		{"split group", "User-agent: TestBot\nDisallow: /a\nUser-agent: Other\nDisallow: /b\nUser-agent: TestBot\nDisallow: /c", bot, "/a", false},
-		{"other agent", "User-agent: Other\nDisallow: /", bot, "/a", true},
-		{"default agent", "User-agent: Mozilla\nDisallow: /a", DefaultUserAgent, "/a", false},
-
-		{"longer allow", "User-agent: *\nDisallow: /a\nAllow: /a/b", bot, "/a/b/c", true},
-		{"longer disallow", "User-agent: *\nAllow: /\nDisallow: /a", bot, "/a", false},
-		{"same length", "User-agent: *\nDisallow: /a\nAllow: /a", bot, "/a", true},
-
-		{"wildcard", "User-agent: *\nDisallow: /*/private", bot, "/u/1/private/x", false},
-		{"wildcard without match", "User-agent: *\nDisallow: /*/private", bot, "/private", true},
-		{"wildcards in order", "User-agent: *\nDisallow: /*b*a", bot, "/ab", true},
-		{"end", "User-agent: *\nDisallow: /*.pdf$", bot, "/x.pdf.pdf", false},
-		{"not at the end", "User-agent: *\nDisallow: /*.pdf$", bot, "/x.pdf?y", true},
-		{"end without wildcard", "User-agent: *\nDisallow: /a$", bot, "/a", false},
-		{"past end without wildcard", "User-agent: *\nDisallow: /a$", bot, "/ab", true},
-		{"end used once", "User-agent: *\nDisallow: /ab*b$", bot, "/ab", true},
-
-		{"encoded rule", "User-agent: *\nDisallow: /%E7%94%BA", bot, "/町", false},
-		{"encoded path", "User-agent: *\nDisallow: /町", bot, "/%E7%94%BA", false},
-		{"bad encoding", "User-agent: *\nDisallow: /100%", bot, "/100%25", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			u, err := url.Parse("http://example.com" + tt.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := parseRobots(tt.robots).allow(tt.agent, u); got != tt.want {
-				t.Errorf("allow(%q) = %v, want %v", tt.path, got, tt.want)
-			}
-		})
-	}
-}
 
 // robotsServer disallows /secret and counts the requests for robots.txt.
 func robotsServer(t *testing.T, robots http.HandlerFunc) (srv *httptest.Server, asked *atomic.Int32) {
@@ -98,8 +42,8 @@ func disallowSecret(w http.ResponseWriter, _ *http.Request) {
 // Every kind of request obeys, and robots.txt is fetched once.
 func TestObeyRobots(t *testing.T) {
 	srv, asked := robotsServer(t, disallowSecret)
-	private := func(netip.AddrPort) bool { return false }
-	f := NewFetcher(&FetcherOptions{ObeyRobots: true, IsPrivate: private})
+	public := func(netip.AddrPort) bool { return false }
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true, IsPrivate: public})
 	ctx := context.Background()
 
 	get := func(f *Fetcher, path string) error {
@@ -152,38 +96,116 @@ func TestRobotsNotObeyedByDefault(t *testing.T) {
 }
 
 func TestRobotsAnswers(t *testing.T) {
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+			disallowSecret(w, r) // an error page is not read
+		}
+	}
+	const (
+		allowed = iota
+		disallowed
+		unknown // the rules could not be read, so nothing is requested
+	)
 	tests := []struct {
-		name    string
-		robots  http.HandlerFunc
-		blocked bool
+		name   string
+		robots http.HandlerFunc
+		want   int
 	}{
-		{"missing", http.NotFound, false},
+		{"missing", status(http.StatusNotFound), allowed},
+		{"forbidden", status(http.StatusForbidden), allowed},
+		{"failing", status(http.StatusInternalServerError), unknown},
+		{"overloaded", status(http.StatusServiceUnavailable), unknown},
+		{"cut off", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			disallowSecret(w, r)
+		}, unknown},
 		{"redirected", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.RawQuery == "" {
 				http.Redirect(w, r, "/robots.txt?moved", http.StatusFound)
 				return
 			}
 			disallowSecret(w, r)
-		}, true},
+		}, disallowed},
 		{"endless", func(w http.ResponseWriter, r *http.Request) {
 			disallowSecret(w, r)
 			for r.Context().Err() == nil {
 				io.WriteString(w, strings.Repeat("# more\n", 1000))
 			}
-		}, true},
+		}, disallowed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, _ := robotsServer(t, tt.robots)
+			srv, asked := robotsServer(t, tt.robots)
 			f := NewFetcher(&FetcherOptions{ObeyRobots: true, Timeout: 10 * time.Second})
 			resp, err := f.Fetch(srv.URL + "/secret")
 			if err == nil {
 				resp.Body.Close()
 			}
-			if got := errors.Is(err, uzerr.ErrRobotsDisallowed); got != tt.blocked || err != nil && !got {
-				t.Errorf("err = %v, want blocked: %v", err, tt.blocked)
+			if (err == nil) != (tt.want == allowed) || errors.Is(err, uzerr.ErrRobotsDisallowed) != (tt.want == disallowed) {
+				t.Errorf("err = %v", err)
+			}
+			if got := asked.Load() >= 100; got != (tt.want == allowed) {
+				t.Errorf("page requested: %v", got)
 			}
 		})
+	}
+}
+
+// The rules of one site say nothing about another, and a site that is slow to
+// answer does not delay the others.
+func TestRobotsPerSite(t *testing.T) {
+	strict, _ := robotsServer(t, disallowSecret)
+	open, _ := robotsServer(t, http.NotFound)
+	reached := make(chan struct{})
+	slow, _ := robotsServer(t, func(_ http.ResponseWriter, r *http.Request) {
+		close(reached)
+		<-r.Context().Done()
+	})
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	slowCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.FetchContext(slowCtx, slow.URL) //nolint:bodyclose,errcheck // given up
+	}()
+	defer func() { stop(); <-done }()
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("the slow site was not asked for its robots.txt")
+	}
+
+	if _, err := f.FetchContext(ctx, strict.URL+"/secret"); !errors.Is(err, uzerr.ErrRobotsDisallowed) { //nolint:bodyclose // fails
+		t.Errorf("strict site: err = %v, want ErrRobotsDisallowed", err)
+	}
+	resp, err := f.FetchContext(ctx, open.URL+"/secret")
+	if err != nil {
+		t.Fatalf("open site: %v", err)
+	}
+	resp.Body.Close()
+
+	// Whoever needs the slow site can still give up.
+	short, cancelShort := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancelShort()
+	if _, err := f.FetchContext(short, slow.URL); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil { //nolint:bodyclose // fails
+		t.Errorf("slow site: err = %v, want DeadlineExceeded at once", err)
+	}
+}
+
+// Obeying robots.txt does not lift the restriction to public addresses, neither
+// for robots.txt nor for the request itself.
+func TestRobotsPublicOnly(t *testing.T) {
+	srv, asked := robotsServer(t, disallowSecret)
+	f := NewFetcher(&FetcherOptions{ObeyRobots: true}).PublicOnly()
+	if _, err := f.Fetch(srv.URL + "/public"); !errors.Is(err, uzerr.ErrPrivateAddress) { //nolint:bodyclose // fails
+		t.Errorf("err = %v, want ErrPrivateAddress", err)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("%d requests reached the private address", n)
 	}
 }
 

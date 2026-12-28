@@ -191,8 +191,8 @@ func TestPatternsAreLimited(t *testing.T) {
 				t.Errorf("not submitted: %v", err)
 			}
 			// Far above the budget, because a busy machine is slow outside of the
-			// patterns, too. Without the budget, "slow to match" and "not valid,
-			// often" would take more than 30 seconds.
+			// patterns, too. Without the budget, "slow to match" and, with -race as
+			// in the CI, "not valid, often" would take more than 30 seconds.
 			if d := time.Since(start); d > 5*patternBudget {
 				t.Errorf("took %s", d)
 			}

@@ -46,8 +46,9 @@ type FetcherOptions struct {
 	UserAgent     string
 	Timeout       time.Duration
 	EnableCookies bool
-	// ObeyRobots refuses requests that robots.txt disallows for UserAgent. They
-	// fail with ErrRobotsDisallowed.
+	// ObeyRobots refuses requests that robots.txt disallows for the name that
+	// UserAgent starts with. They fail with ErrRobotsDisallowed. Requests to a
+	// host whose robots.txt cannot be read fail, too, unless it answers 4xx.
 	ObeyRobots bool
 	// CookieJar provides an external cookie jar. When set, EnableCookies is
 	// ignored and this jar is used directly.
@@ -174,7 +175,7 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 // newTransport for control.
 func (f *Fetcher) transport(control func(network, address string, c syscall.RawConn) error) http.RoundTripper {
 	if f.obeyRobots {
-		return newRobotsTransport(newTransport(control), f.userAgent, f.client.Timeout)
+		return newRobotsTransport(newTransport(control), f.client.Timeout)
 	}
 	return newTransport(control)
 }
@@ -265,7 +266,7 @@ func setHeaders(req *http.Request, h http.Header) {
 
 // isRetryable returns true for transient network errors worth retrying.
 func isRetryable(err error) bool {
-	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) || errors.Is(err, uzerr.ErrRobotsDisallowed) {
+	if err == nil || errors.Is(err, uzerr.ErrPrivateAddress) {
 		return false
 	}
 	// Connection reset, refused, timeout
