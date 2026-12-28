@@ -157,7 +157,9 @@ uzura fetch https://example.com
 uzura fetch --format markdown https://example.com
 uzura fetch --format semantic --semantic-depth 5 https://example.com
 uzura fetch --js https://example.com   # ページの script を実行してから出力
-uzura fetch --obey-robots https://example.com   # robots.txt が禁じるページ、転送先、script は取りにいかない（既定では確認しない）
+uzura fetch --obey-robots https://example.com   # robots.txt が禁じるページ、転送先、script は取りにいかない
+# 既定では robots.txt を確認しない。規則は --user-agent の先頭の名前で選び、既定では「Mozilla」になる
+# robots.txt の取得が 5xx や通信エラーで失敗したホストには接続しない（404 などの 4xx なら制限なしとみなす）
 
 # CDP サーバー起動
 uzura serve --port 9222

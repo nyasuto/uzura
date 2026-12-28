@@ -27,7 +27,8 @@ MCP の出力が変わると `TestOutputSize` が落ちる。意図した変更�
 cmd/uzura ─┬─ mcp ──┐
            ├─ cdp ──┼─ page ─┬─ js ─────── dom
            └─ fetch ┘        ├─ css ────── dom
-                             └─ network ── html ── dom
+                             ├─ html ───── dom
+                             └─ network
 ```
 
 - `internal/page` が読み込み、script 実行、クリック、フォーム送信をまとめる。MCP と CDP で共通の動作はここに置く。

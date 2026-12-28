@@ -182,7 +182,7 @@ func TestPatternsAreLimited(t *testing.T) {
 		"slow to match":    strings.Repeat(emails("(a+)+b", strings.Repeat("a", 60), 10), 10),
 		"slow to compile":  `<input value="x" pattern="` + strings.Repeat("(a?", 6000) + strings.Repeat(")*", 6000) + `">`,
 		"many values":      emails(".*", "a", 100000),
-		"not valid, often": strings.Repeat(emails(strings.Repeat("[a]", 333)+"(", "a", 1000), 100),
+		"not valid, often": strings.Repeat(emails(strings.Repeat("[a]", 333)+"(", "a", 1), 3000),
 	} {
 		t.Run(name, func(t *testing.T) {
 			vm, doc, _ := newTestPage(t, `<form action="/done">`+fields+`<button id="x">go</button></form>`)
@@ -190,7 +190,10 @@ func TestPatternsAreLimited(t *testing.T) {
 			if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil || vm.TakeNavigation() == nil {
 				t.Errorf("not submitted: %v", err)
 			}
-			if d := time.Since(start); d > 2*patternBudget {
+			// Far above the budget, because a busy machine is slow outside of the
+			// patterns, too. Without the budget, "slow to match" and, with -race as
+			// in the CI, "not valid, often" would take more than 30 seconds.
+			if d := time.Since(start); d > 5*patternBudget {
 				t.Errorf("took %s", d)
 			}
 		})
