@@ -19,7 +19,7 @@ AI エージェント向けに最適化された、Go 製ミニマルヘッド�
 - **ネットワークインターセプト** — リクエスト/レスポンスの監視・書き換え
 - **マルチタブ** — 複数ページの並行操作、BrowserContext によるセッション分離
 
-## 実サイト互換性（30サイトテスト）
+## 実サイト互換性（30サイトテスト、2026-04-05 時点）
 
 | カテゴリ | サイト数 | 成功率 | 備考 |
 |----------|----------|--------|------|
@@ -29,7 +29,7 @@ AI エージェント向けに最適化された、Go 製ミニマルヘッド�
 | 大規模・複雑 | 5 | 32% | Wikipedia は完全対応、ボット検知サイトは未対応 |
 | **全体** | **30** | **75%** | |
 
-テスト種別では browse text / semantic_tree が最も安定（各90%）。詳細は [site-compatibility-2026-04-05.md](site-compatibility-2026-04-05.md) を参照。
+テスト種別では browse text / semantic_tree が最も安定（各90%）。詳細は [テスト結果](docs/site-compat/2026-04-05.md) を参照。その後の改善は反映していません。
 
 ## インストール
 
@@ -71,11 +71,13 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 | ツール | 説明 | 入力例 |
 |--------|------|--------|
-| `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown/semantic) |
+| `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown), `max_length` |
 | `semantic_tree` | ページの構造化表現を取得 | `url`, `max_depth` |
-| `query` | CSS セレクターで要素を検索 | `url`, `selector`, `attribute` |
+| `query` | CSS セレクターで要素を検索 | `url`, `selector`, `attribute`, `limit`, `offset` |
 | `evaluate` | ページ上で JavaScript を実行 | `url`, `script` |
 | `interact` | 要素のクリック・フォーム入力・フォーム送信 | `url`, `selector`, `action` (click/fill/submit), `value` |
+
+`interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。
 
 ページ内の script（インラインと `src`）は読み込み時に自動で実行します。クリックや送信、`location` の変更で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。
 
@@ -162,12 +164,6 @@ internal/
 └── errors/     Sentinel エラー型
 ```
 
-| 指標 | 数値 |
-|------|------|
-| 実装コード | ~12,000 行 |
-| テストコード | ~15,000 行（69 ファイル） |
-| パッケージ数 | 14 |
-
 ## 依存ライブラリ
 
 | ライブラリ | 用途 |
@@ -176,12 +172,13 @@ internal/
 | `github.com/andybalholm/cascadia` | CSS セレクターエンジン |
 | `github.com/dop251/goja` | JavaScript エンジン（pure Go） |
 | `github.com/coder/websocket` | CDP サーバー用 WebSocket |
+| `github.com/andybalholm/brotli` | Brotli 圧縮の展開 |
 | `golang.org/x/text` | 文字エンコーディング変換 |
 | `codeberg.org/readeck/go-readability/v2` | Markdown 本文抽出 |
 
 ## 着想
 
-[Lightpanda](https://github.com/nicholasgasior/lightpanda)（Zig 製 AI 特化ヘッドレスブラウザ）の思想を Go で再解釈したプロジェクトです。
+[Lightpanda](https://github.com/lightpanda-io/browser)（Zig 製 AI 特化ヘッドレスブラウザ）の思想を Go で再解釈したプロジェクトです。
 
 ## ライセンス
 

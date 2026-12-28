@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nyasuto/uzura/internal/css"
 	"github.com/nyasuto/uzura/internal/dom"
@@ -70,9 +71,32 @@ func BenchmarkPageLoad_Large(b *testing.B) {
 	benchPageLoad(b, html)
 }
 
+// BenchmarkPageLoad_InlineScript covers setting up a VM and running a script.
+func BenchmarkPageLoad_InlineScript(b *testing.B) {
+	html := buildRealisticHTML(10) + `<script>document.getElementById("item-1").className = "seen";</script>`
+	benchPageLoad(b, html)
+}
+
+// BenchmarkPageLoad_ExternalScripts covers downloading scripts. The server
+// takes scriptLatency for each, so waiting for them one by one shows up.
+func BenchmarkPageLoad_ExternalScripts(b *testing.B) {
+	html := buildRealisticHTML(10)
+	for i := range 5 {
+		html += fmt.Sprintf(`<script src="/%d.js"></script>`, i)
+	}
+	benchPageLoad(b, html)
+}
+
+const scriptLatency = 5 * time.Millisecond
+
 func benchPageLoad(b *testing.B, html string) {
 	b.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".js") {
+			time.Sleep(scriptLatency)
+			w.Write([]byte("var loaded = true;"))
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(html))
 	}))

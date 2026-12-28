@@ -65,12 +65,14 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	runScripts := !p.disableScripts && isHTML(d.mimeType)
 	resourceURLs := extractResourceURLs(doc, !runScripts)
 
-	vm := js.New(p.vmOptions...)
-	js.BindDocument(vm, doc)
-	vm.SetURL(d.url)
-
+	// Setting up a VM is a noticeable part of loading a small page, so a page
+	// without code gets one only when the caller asks for it (see VM).
+	var vm *js.VM
 	var next *js.Navigation
-	if runScripts {
+	if runScripts && js.HasPageCode(doc) {
+		vm = js.New(p.vmOptions...)
+		js.BindDocument(vm, doc)
+		vm.SetURL(d.url)
 		p.runScripts(ctx, vm, d.url)
 		next = vm.TakeNavigation()
 	}
@@ -94,18 +96,23 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	return next, nil
 }
 
-// runScripts runs the page's scripts within their time limit. Running out of
-// time leaves the document as it is at that point; it does not fail the load.
+// runScripts runs the page's scripts within their time limit. The external
+// ones are downloaded in parallel but still run in order. Running out of time
+// leaves the document as it is at that point; it does not fail the load.
 func (p *Page) runScripts(ctx context.Context, vm *js.VM, pageURL string) {
 	ctx, cancel := context.WithTimeout(ctx, scriptTimeout)
-	defer cancel()
+	fetches := p.prefetchScripts(ctx, vm.ExternalScripts(), pageURL)
+	defer func() {
+		cancel()
+		fetches.workers.Wait() // nothing of this page may outlast its load
+	}()
 
-	loader := func(src string) (string, error) {
-		u, err := vm.ResolveURL(src)
-		if err != nil {
-			return "", err
+	loader := func(ctx context.Context, url string) (string, error) {
+		if f := fetches.byURL[url]; f != nil {
+			return f.wait(ctx)
 		}
-		return p.fetchScript(ctx, u.String(), pageURL)
+		// An earlier script changed the src or the base URL.
+		return p.fetchScript(ctx, url, pageURL)
 	}
 	err := vm.LoadScripts(ctx, loader)
 	if err == nil {
@@ -125,12 +132,7 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 	interceptor := p.requestInterceptor
 	p.mu.Unlock()
 	if interceptor != nil {
-		result, err := interceptor(ctx, InterceptedRequest{
-			RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
-			URL:       scriptURL,
-			Method:    http.MethodGet,
-			Stage:     StageRequest,
-		})
+		result, err := p.interceptScript(ctx, interceptor, scriptURL)
 		if err != nil {
 			return "", fmt.Errorf("script %s: intercept: %w", scriptURL, err)
 		}
@@ -151,6 +153,22 @@ func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (stri
 		}
 	}
 	return p.fetcher.FetchScript(ctx, scriptURL, headers)
+}
+
+// interceptScript asks the interceptor about a script. Scripts are fetched in
+// parallel, but an interceptor only ever has to handle one request at a time.
+func (p *Page) interceptScript(ctx context.Context, interceptor RequestInterceptor, scriptURL string) (*InterceptResult, error) {
+	p.scriptInterceptMu.Lock()
+	defer p.scriptInterceptMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return interceptor(ctx, InterceptedRequest{
+		RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
+		URL:       scriptURL,
+		Method:    http.MethodGet,
+		Stage:     StageRequest,
+	})
 }
 
 // navigationHeaders returns the headers that say where a request comes from.
