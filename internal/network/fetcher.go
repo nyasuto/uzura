@@ -20,9 +20,6 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// CookieJar is the interface for cookie storage, matching http.CookieJar.
-type CookieJar = http.CookieJar
-
 const (
 	// DefaultUserAgent is the default User-Agent header sent with requests.
 	// Uses a Chrome-like UA string to reduce bot detection.
@@ -50,9 +47,6 @@ type FetcherOptions struct {
 	// UserAgent starts with. They fail with ErrRobotsDisallowed. Requests to a
 	// host whose robots.txt cannot be read fail, too, unless it answers 4xx.
 	ObeyRobots bool
-	// CookieJar provides an external cookie jar. When set, EnableCookies is
-	// ignored and this jar is used directly.
-	CookieJar CookieJar
 	// IsPrivate replaces the rule for which addresses count as private, see
 	// Fetcher.isPrivate. It is meant for tests.
 	IsPrivate func(netip.AddrPort) bool
@@ -142,9 +136,7 @@ func NewFetcher(opts *FetcherOptions) *Fetcher {
 		},
 	}
 
-	if opts != nil && opts.CookieJar != nil {
-		client.Jar = opts.CookieJar
-	} else if opts != nil && opts.EnableCookies {
+	if opts != nil && opts.EnableCookies {
 		jar, _ := cookiejar.New(nil)
 		client.Jar = jar
 	}

@@ -86,9 +86,6 @@ const (
 // are fetched in parallel, so it must be safe for concurrent use.
 type NetworkObserver func(evt NetworkEvent)
 
-// CloseObserver is called when a page is closed.
-type CloseObserver func(p *Page)
-
 // Page represents a single browsing page (tab).
 // It coordinates fetching, parsing, and DOM construction.
 type Page struct {
@@ -108,7 +105,6 @@ type Page struct {
 	networkObserver    NetworkObserver
 	requestInterceptor RequestInterceptor
 	consoleObserver    js.ConsoleCallback
-	closeObserver      CloseObserver
 	closed             bool
 	enableScripts      bool
 	private            bool       // the document came from a private address
@@ -183,13 +179,6 @@ func (p *Page) Context() context.Context {
 	return p.ctx
 }
 
-// SetCloseObserver sets a callback invoked when this page is closed.
-func (p *Page) SetCloseObserver(obs CloseObserver) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.closeObserver = obs
-}
-
 // Close releases all resources held by this page (VM, DOM, observers).
 // After Close, the page must not be used.
 func (p *Page) Close() error {
@@ -199,7 +188,6 @@ func (p *Page) Close() error {
 		return nil
 	}
 	p.closed = true
-	obs := p.closeObserver
 	cancel := p.cancel
 	vm := p.vm
 	p.vm = nil
@@ -210,7 +198,6 @@ func (p *Page) Close() error {
 	p.networkObserver = nil
 	p.consoleObserver = nil
 	p.requestInterceptor = nil
-	p.closeObserver = nil
 	p.cancel = nil
 	p.mu.Unlock()
 
@@ -221,10 +208,6 @@ func (p *Page) Close() error {
 	// Cancel the page context to abort any in-flight operations.
 	if cancel != nil {
 		cancel()
-	}
-
-	if obs != nil {
-		obs(p)
 	}
 	return nil
 }
