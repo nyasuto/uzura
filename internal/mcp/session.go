@@ -9,40 +9,53 @@ import (
 	"github.com/nyasuto/uzura/internal/page"
 )
 
-// PageSession manages a cache of pages keyed by URL.
-// When the same URL is requested multiple times, the existing page's DOM is reused.
+// pageKey identifies a cached page. A page opened with its scripts running is
+// a different one from the static page at the same URL.
+type pageKey struct {
+	url string
+	js  bool
+}
+
+// PageSession manages a cache of pages keyed by URL and by whether their
+// scripts run. When the same page is requested multiple times, its DOM is reused.
 type PageSession struct {
-	mu      sync.Mutex
-	pages   map[string]*page.Page
-	nodeMap map[int]*dom.Element // semantic tree NodeID → DOM element
+	mu       sync.Mutex
+	pages    map[pageKey]*page.Page
+	nodeMap  map[int]*dom.Element // semantic tree NodeID → DOM element
+	nodePage *page.Page           // the page that nodeMap belongs to
 }
 
 // NewPageSession creates a new page session cache.
 func NewPageSession() *PageSession {
 	return &PageSession{
-		pages:   make(map[string]*page.Page),
+		pages:   make(map[pageKey]*page.Page),
 		nodeMap: make(map[int]*dom.Element),
 	}
 }
 
-// SetNodeMap stores a semantic tree NodeID → DOM element mapping.
-func (ps *PageSession) SetNodeMap(m map[int]*dom.Element) {
+// SetNodeMap stores the semantic tree NodeID → DOM element mapping of p.
+func (ps *PageSession) SetNodeMap(p *page.Page, m map[int]*dom.Element) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	ps.nodeMap = m
+	ps.nodePage = p
 }
 
-// GetNodeByID returns the DOM element for a semantic tree NodeID.
-func (ps *PageSession) GetNodeByID(id int) *dom.Element {
+// GetNodeByID returns the DOM element for a semantic tree NodeID of p, or nil
+// if the last semantic tree was that of another page.
+func (ps *PageSession) GetNodeByID(p *page.Page, id int) *dom.Element {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	if ps.nodePage != p {
+		return nil
+	}
 	return ps.nodeMap[id]
 }
 
-// GetOrNavigate returns a cached page for the URL, or navigates to it and caches the result.
-func (ps *PageSession) GetOrNavigate(ctx context.Context, url string) (*page.Page, error) {
+// GetOrNavigate returns the cached page for key, or navigates to it and caches the result.
+func (ps *PageSession) GetOrNavigate(ctx context.Context, key pageKey) (*page.Page, error) {
 	ps.mu.Lock()
-	if p, ok := ps.pages[url]; ok {
+	if p, ok := ps.pages[key]; ok {
 		ps.mu.Unlock()
 		return p, nil
 	}
@@ -51,46 +64,48 @@ func (ps *PageSession) GetOrNavigate(ctx context.Context, url string) (*page.Pag
 	// Cookies let a page keep its login or cart across the links and forms
 	// used in it. Each page has its own jar.
 	p := page.New(&page.Options{
-		Fetcher: network.NewFetcher(&network.FetcherOptions{EnableCookies: true}),
+		Fetcher:       network.NewFetcher(&network.FetcherOptions{EnableCookies: true}),
+		EnableScripts: key.js,
 	})
-	if err := p.Navigate(ctx, url); err != nil {
+	if err := p.Navigate(ctx, key.url); err != nil {
 		p.Close()
 		return nil, err
 	}
 
 	ps.mu.Lock()
-	// Check again in case another goroutine added the same URL.
-	if existing, ok := ps.pages[url]; ok {
+	// Check again in case another goroutine added the same page.
+	if existing, ok := ps.pages[key]; ok {
 		ps.mu.Unlock()
 		p.Close()
 		return existing, nil
 	}
-	ps.pages[url] = p
+	ps.pages[key] = p
 	ps.mu.Unlock()
 	return p, nil
 }
 
-// GetCached returns a previously cached page for the URL, or nil if not cached.
-func (ps *PageSession) GetCached(url string) *page.Page {
+// GetCached returns the previously cached page for key, or nil if not cached.
+func (ps *PageSession) GetCached(key pageKey) *page.Page {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	return ps.pages[url]
+	return ps.pages[key]
 }
 
-// Moved records that p, so far cached under oldURL, has navigated. It is now
+// Moved records that p, so far cached under old, has navigated. It is now
 // found under its new URL, which matters for form results because they cannot
-// be fetched again by URL. Asking for oldURL loads it afresh.
-func (ps *PageSession) Moved(oldURL string, p *page.Page) {
+// be fetched again by URL. Asking for old loads it afresh.
+func (ps *PageSession) Moved(old pageKey, p *page.Page) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	delete(ps.pages, oldURL)
-	newURL := p.URL()
-	if other, ok := ps.pages[newURL]; ok && other != p {
+	delete(ps.pages, old)
+	moved := pageKey{url: p.URL(), js: old.js}
+	if other, ok := ps.pages[moved]; ok && other != p {
 		other.Close()
 	}
-	ps.pages[newURL] = p
+	ps.pages[moved] = p
 	// Node IDs may refer to the document that is gone.
 	ps.nodeMap = make(map[int]*dom.Element)
+	ps.nodePage = nil
 }
 
 // Close closes all cached pages and clears the cache.
@@ -100,5 +115,5 @@ func (ps *PageSession) Close() {
 	for _, p := range ps.pages {
 		p.Close()
 	}
-	ps.pages = make(map[string]*page.Page)
+	ps.pages = make(map[pageKey]*page.Page)
 }

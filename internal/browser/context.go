@@ -65,7 +65,8 @@ func (c *BrowserContext) NewPage() (*page.Page, error) {
 	}
 
 	p := page.New(&page.Options{
-		Fetcher: c.fetcher,
+		Fetcher:       c.fetcher,
+		EnableScripts: c.browser.opts.EnableScripts,
 	})
 	p.SetCloseObserver(func(_ *page.Page) {
 		c.browser.releasePage()

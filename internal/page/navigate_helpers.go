@@ -12,9 +12,9 @@ import (
 	"github.com/nyasuto/uzura/internal/network"
 )
 
-// Navigate loads the document at the given URL and runs its scripts.
-// It performs: fetch → decode → parse → DOM construction → scripts, and then
-// follows any navigation the scripts asked for.
+// Navigate loads the document at the given URL.
+// It performs: fetch → decode → parse → DOM construction. With EnableScripts it
+// then runs the scripts and follows any navigation they asked for.
 func (p *Page) Navigate(ctx context.Context, url string) error {
 	return p.navigate(ctx, &js.Navigation{Method: http.MethodGet, URL: url}, "")
 }

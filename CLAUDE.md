@@ -37,6 +37,7 @@ cmd/uzura ─┬─ mcp ──┐
 
 - cgo を使わない。単一バイナリと `go install` を保つため、C に依存するライブラリは入れない。
 - CSS の描画、画像のデコード、レイアウト、GPU 処理は実装しない。
+- ページの script と `onclick` などの属性は、呼び出し側が指定したときだけ実行する（`page.Options.EnableScripts`、MCP の `js`、CLI の `--js`）。リンク、フォーム、Cookie は指定なしで動かす。
 - エラーは戻り値で返し、panic しない。goja は入力によって panic するので、ページの script は `js.VM` の `guard` を通して実行する。
 - `uzura mcp` の stdout は JSON-RPC 専用。ログやページの `console.log` は stderr に出す。
 - POST を自動で再送しない。
