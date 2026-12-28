@@ -160,7 +160,8 @@ func TestShop(t *testing.T) {
 	if got := strings.Join(orders, "; "); got != "aoi りんご 2" {
 		t.Errorf("orders = %q", got)
 	}
-	if find(t, p, "#ok"); p.URL() != srv.URL+"/buy" || origin != srv.URL || site != "same-origin" {
+	find(t, p, "#ok")
+	if p.URL() != srv.URL+"/buy" || origin != srv.URL || site != "same-origin" {
 		t.Errorf("URL = %s, Origin = %s, Sec-Fetch-Site = %s", p.URL(), origin, site)
 	}
 }

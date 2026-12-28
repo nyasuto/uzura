@@ -42,7 +42,7 @@ func (f *Fetcher) FetchScript(ctx context.Context, url string, headers http.Head
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return "", fmt.Errorf("fetching script %s: HTTP %d", url, resp.StatusCode)
 	}
-	if err := DecompressResponse(resp); err != nil {
+	if err = DecompressResponse(resp); err != nil {
 		return "", fmt.Errorf("decompressing script %s: %w", url, err)
 	}
 	src, err := io.ReadAll(io.LimitReader(resp.Body, MaxScriptSize+1))
