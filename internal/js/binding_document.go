@@ -7,15 +7,34 @@ import (
 
 // BindDocument registers the document object and element proxies on the VM.
 func BindDocument(vm *VM, doc *dom.Document) {
-	b := &docBinder{vm: vm, doc: doc, events: newEventStore()}
+	b := &docBinder{
+		vm:         vm,
+		doc:        doc,
+		window:     dom.NewDocument(),
+		events:     newEventStore(),
+		wrappers:   make(map[*dom.Element]*goja.Object),
+		clicking:   make(map[*dom.Element]bool),
+		readyState: "complete",
+	}
+	vm.binder = b
 	b.setupEventConstructor()
-	_ = vm.runtime.Set("document", b.makeDocumentObj())
+	document := b.makeDocumentObj()
+	_ = vm.runtime.Set("document", document)
+	b.addEventTargetMethods(vm.runtime.GlobalObject(), b.window)
+	b.setupLocation(document)
 }
 
 type docBinder struct {
-	vm     *VM
-	doc    *dom.Document
+	vm  *VM
+	doc *dom.Document
+	// window stands in for the window object as an event target.
+	window *dom.Document
 	events *eventStore
+	// wrappers keeps one JS object per element, so that identity comparisons
+	// and properties set by the page (el.onclick = ...) work.
+	wrappers   map[*dom.Element]*goja.Object
+	clicking   map[*dom.Element]bool // elements whose click is being handled
+	readyState string
 }
 
 func (b *docBinder) makeDocumentObj() *goja.Object {
@@ -57,6 +76,14 @@ func (b *docBinder) makeDocumentObj() *goja.Object {
 			return goja.Null()
 		}
 		return b.wrapElement(el)
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+
+	_ = obj.DefineAccessorProperty("readyState", b.vm.runtime.ToValue(func(goja.FunctionCall) goja.Value {
+		return b.vm.runtime.ToValue(b.readyState)
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+
+	_ = obj.DefineAccessorProperty("forms", b.vm.runtime.ToValue(func(goja.FunctionCall) goja.Value {
+		return b.wrapElementList(b.doc.GetElementsByTagName("form"))
 	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 
 	_ = obj.Set("getElementById", func(call goja.FunctionCall) goja.Value {

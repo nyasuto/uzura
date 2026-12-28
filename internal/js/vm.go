@@ -3,8 +3,10 @@
 package js
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -21,6 +23,11 @@ type VM struct {
 	writer          io.Writer
 	loop            *eventLoop
 	consoleCallback ConsoleCallback
+
+	ctx        context.Context // limit of the active guard, if any
+	binder     *docBinder      // set by BindDocument
+	pageURL    *url.URL        // URL of the bound document
+	pendingNav *Navigation     // navigation requested by the page
 }
 
 // Option configures a VM.
@@ -54,6 +61,9 @@ func New(opts ...Option) *VM {
 
 func (vm *VM) init() {
 	vm.runtime = goja.New()
+	vm.runtime.SetMaxCallStackSize(maxCallStackSize)
+	vm.binder = nil
+	vm.pendingNav = nil
 	vm.setupGlobals()
 	vm.setupConsole()
 	vm.setupTimers()

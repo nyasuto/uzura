@@ -28,7 +28,7 @@ func TestExtractResourceURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	urls := extractResourceURLs(doc)
+	urls := extractResourceURLs(doc, true)
 
 	expected := []string{"/css/style.css", "/js/app.js", "/js/vendor.js"}
 	if len(urls) != len(expected) {
@@ -53,7 +53,7 @@ func TestExtractResourceURLsIgnoresNonStylesheetLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	urls := extractResourceURLs(doc)
+	urls := extractResourceURLs(doc, true)
 	if len(urls) != 1 || urls[0] != "/style.css" {
 		t.Errorf("got %v, want [/style.css]", urls)
 	}
@@ -61,7 +61,7 @@ func TestExtractResourceURLsIgnoresNonStylesheetLinks(t *testing.T) {
 
 func TestExtractResourceURLsEmpty(t *testing.T) {
 	doc := dom.NewDocument()
-	urls := extractResourceURLs(doc)
+	urls := extractResourceURLs(doc, true)
 	if len(urls) != 0 {
 		t.Errorf("got %d URLs for empty doc, want 0", len(urls))
 	}

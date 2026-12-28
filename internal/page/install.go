@@ -1,0 +1,212 @@
+package page
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/nyasuto/uzura/internal/css"
+	uzerr "github.com/nyasuto/uzura/internal/errors"
+	"github.com/nyasuto/uzura/internal/html"
+	"github.com/nyasuto/uzura/internal/js"
+)
+
+const (
+	// scriptTimeout limits the scripts of one page load, including fetching them.
+	scriptTimeout = 10 * time.Second
+	// settleTime is how long timers may keep running after a load or an action.
+	settleTime = time.Second
+	// maxClientRedirects limits navigations chained by scripts without any
+	// action by the caller.
+	maxClientRedirects = 10
+)
+
+// document is a fetched response that is about to become the current page.
+type document struct {
+	body     []byte
+	url      string
+	headers  http.Header
+	status   int
+	mimeType string
+	mocked   bool // supplied by an interceptor, not by the network
+}
+
+// navigate loads nav and the navigations that page scripts chain to it.
+func (p *Page) navigate(ctx context.Context, nav *js.Navigation, initiator string) error {
+	for hops := 0; ; hops++ {
+		next, err := p.load(ctx, nav, initiator)
+		if err != nil || next == nil {
+			return err
+		}
+		if hops == maxClientRedirects {
+			return fmt.Errorf("navigate %s: %w: scripts kept navigating", next.URL, uzerr.ErrTooManyRedirects)
+		}
+		initiator = p.URL()
+		nav = next
+	}
+}
+
+// install parses d, runs its scripts and publishes the result as the current
+// document. Until then the page keeps showing the previous one, so the new VM
+// is never used from two goroutines.
+func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error) {
+	doc, err := html.Parse(bytes.NewReader(d.body))
+	if err != nil {
+		return nil, fmt.Errorf("navigate parse %s: %w", d.url, err)
+	}
+	doc.SetQueryEngine(css.NewEngine())
+
+	// Extract resource URLs while we still have exclusive access to the DOM
+	// tree (no concurrent JS mutations).
+	runScripts := !p.disableScripts && isHTML(d.mimeType)
+	resourceURLs := extractResourceURLs(doc, !runScripts)
+
+	vm := js.New(p.vmOptions...)
+	js.BindDocument(vm, doc)
+	vm.SetURL(d.url)
+
+	var next *js.Navigation
+	if runScripts {
+		p.runScripts(ctx, vm, d.url)
+		next = vm.TakeNavigation()
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, ErrPageClosed
+	}
+	p.doc = doc
+	p.vm = vm // the previous VM is bound to the previous document
+	p.url = d.url
+	p.respHeaders = d.headers
+	p.respStatusCode = d.status
+	p.mu.Unlock()
+
+	// Fire background resource hint requests to mimic browser behavior.
+	if !d.mocked {
+		go p.sendResourceHintsBg(d.url, resourceURLs)
+	}
+	return next, nil
+}
+
+// runScripts runs the page's scripts within their time limit. Running out of
+// time leaves the document as it is at that point; it does not fail the load.
+func (p *Page) runScripts(ctx context.Context, vm *js.VM, pageURL string) {
+	ctx, cancel := context.WithTimeout(ctx, scriptTimeout)
+	defer cancel()
+
+	loader := func(src string) (string, error) {
+		u, err := vm.ResolveURL(src)
+		if err != nil {
+			return "", err
+		}
+		return p.fetchScript(ctx, u.String(), pageURL)
+	}
+	err := vm.LoadScripts(ctx, loader)
+	if err == nil {
+		err = vm.RunTimers(ctx, settleTime)
+	}
+	if err != nil {
+		vm.ReportError(fmt.Errorf("scripts of %s stopped: %w", pageURL, err))
+	}
+}
+
+// fetchScript downloads an external script. A request interceptor can block,
+// redirect or replace it, like any other request.
+func (p *Page) fetchScript(ctx context.Context, scriptURL, pageURL string) (string, error) {
+	headers := siteHeaders(scriptURL, pageURL)
+
+	p.mu.Lock()
+	interceptor := p.requestInterceptor
+	p.mu.Unlock()
+	if interceptor != nil {
+		result, err := interceptor(ctx, InterceptedRequest{
+			RequestID: fmt.Sprintf("req-%d", requestCounter.Add(1)),
+			URL:       scriptURL,
+			Method:    http.MethodGet,
+			Stage:     StageRequest,
+		})
+		if err != nil {
+			return "", fmt.Errorf("script %s: intercept: %w", scriptURL, err)
+		}
+		if result != nil {
+			switch result.Action {
+			case InterceptFail:
+				return "", fmt.Errorf("script %s: blocked by client", scriptURL)
+			case InterceptFulfill:
+				return string(result.ResponseBody), nil
+			case InterceptContinue:
+				if result.URL != "" {
+					scriptURL = result.URL
+				}
+				for k, v := range result.Headers {
+					headers[k] = v
+				}
+			}
+		}
+	}
+	return p.fetcher.FetchScript(ctx, scriptURL, headers)
+}
+
+// navigationHeaders returns the headers that say where a request comes from.
+func (p *Page) navigationHeaders(nav *js.Navigation, initiator string) http.Header {
+	if initiator == "" {
+		// Set Referer header from current page URL (browser-like behavior).
+		if prev := p.URL(); prev != "" {
+			return http.Header{"Referer": {prev}}
+		}
+		return nil
+	}
+	h := siteHeaders(nav.URL, initiator)
+	if nav.Method == http.MethodPost {
+		h.Set("Origin", originOf(initiator))
+		h.Set("Content-Type", nav.ContentType)
+	}
+	return h
+}
+
+// send issues the request for a navigation.
+func (p *Page) send(ctx context.Context, nav *js.Navigation, target string, headers http.Header) (*http.Response, error) {
+	if nav.Method == http.MethodPost {
+		return p.fetcher.PostContext(ctx, target, nav.Body, headers)
+	}
+	return p.fetcher.FetchContextWithHeaders(ctx, target, headers)
+}
+
+// siteHeaders describes a request made by the page at from. Servers use these
+// to reject forged cross-site requests, so they must be truthful.
+func siteHeaders(target, from string) http.Header {
+	h := make(http.Header)
+	if originOf(target) == originOf(from) {
+		h.Set("Sec-Fetch-Site", "same-origin")
+		if u, err := url.Parse(from); err == nil {
+			u.Fragment, u.User = "", nil
+			h.Set("Referer", u.String())
+		}
+		return h
+	}
+	h.Set("Sec-Fetch-Site", "cross-site")
+	h.Set("Referer", originOf(from)+"/")
+	return h
+}
+
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "null"
+	}
+	return js.Origin(u)
+}
+
+func isHTML(mimeType string) bool {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "text/html", "application/xhtml+xml":
+		return true
+	}
+	return false
+}

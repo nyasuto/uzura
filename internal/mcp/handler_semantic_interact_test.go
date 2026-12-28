@@ -21,6 +21,7 @@ func TestSemanticTreeThenInteract(t *testing.T) {
 				</form>
 				<script>
 					document.getElementById("btn").addEventListener("click", function(e) {
+						e.preventDefault(); // handled here: do not submit the form
 						document.title = "clicked:" + document.getElementById("email").value;
 					});
 				</script>
@@ -214,6 +215,7 @@ func TestLoginWorkflow_SemanticTreeToInteract(t *testing.T) {
 	// Step 3: Register click handler via evaluate (simulating page's JS)
 	registerScript := `
 		document.getElementById("loginBtn").addEventListener("click", function(e) {
+			e.preventDefault();
 			var email = document.getElementById("email").value;
 			var pass = document.getElementById("password").value;
 			if (email && pass) {
