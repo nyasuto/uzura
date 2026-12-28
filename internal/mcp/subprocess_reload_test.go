@@ -38,7 +38,7 @@ func TestSubprocess_Reload(t *testing.T) {
 
 	p := startMCP(t)
 	p.initialize(t)
-	cached := regexp.MustCompile(`^cached: loaded \d+s ago$`)
+	cached := regexp.MustCompile(`^page_id: \w+\ncached: loaded \d+s ago$`)
 	browse := func(path string, reload, wantCached bool, want string) {
 		t.Helper()
 		c := p.callTool(t, "browse", map[string]any{"url": ts.URL + path, "reload": reload}).Content

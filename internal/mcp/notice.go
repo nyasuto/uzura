@@ -10,7 +10,6 @@ import (
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/markdown"
 	"github.com/nyasuto/uzura/internal/network"
-	"github.com/nyasuto/uzura/internal/page"
 )
 
 // maxPlaceholderLength is the length in runes up to which the text of a page
@@ -27,21 +26,21 @@ func contentResult(notice, text string) *ToolCallResult {
 	return &ToolCallResult{Content: content}
 }
 
-// openNotice tells the caller why the page opened as key may not be what they
-// expect. It is empty, and so costs no tokens, for an ordinary page.
-func openNotice(key pageKey, p *page.Page) string {
+// openNotice tells the caller why the page they named as ref may not be what
+// they expect. It is empty, and so costs no tokens, for an ordinary page.
+func openNotice(ref PageRef, p *heldPage) string {
 	var lines []string
 	if status := p.ResponseStatusCode(); status != http.StatusOK {
 		lines = append(lines, fmt.Sprintf("status: %d", status))
 	}
-	if u := p.URL(); u != key.url {
+	if u := p.URL(); ref.URL != "" && u != ref.URL {
 		lines = append(lines, "redirected: "+u)
 	}
-	return strings.Join(append(lines, unreadableReasons(key, p)...), "\n")
+	return strings.Join(append(lines, unreadableReasons(p)...), "\n")
 }
 
 // unreadableReasons says what keeps the content of the page from being read.
-func unreadableReasons(key pageKey, p *page.Page) []string {
+func unreadableReasons(p *heldPage) []string {
 	doc := p.Document()
 	if doc == nil {
 		return nil
@@ -57,9 +56,9 @@ func unreadableReasons(key pageKey, p *page.Page) []string {
 	runnable, module := js.HasPageCode(doc), hasModuleScript(doc)
 	switch {
 	case !runnable && !module:
-	case !key.js && runnable && (isPlaceholder(doc) || asksForScripts(doc)):
+	case !p.key.js && runnable && (isPlaceholder(doc) || asksForScripts(doc)):
 		return []string{"needs js: little content without the page's scripts, try js: true"}
-	case (key.js || !runnable) && isPlaceholder(doc):
+	case (p.key.js || !runnable) && isPlaceholder(doc):
 		return []string{"needs js: no content, the page's scripts may need features Uzura lacks (ES modules, fetch)"}
 	}
 	return nil

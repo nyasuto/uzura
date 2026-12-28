@@ -22,7 +22,7 @@ MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Deskto
 - **静的が既定** — ページの script は指定したときだけ実行。リンクとフォームは script なしで動作
 - **JavaScript 実行** — goja による ES6 対応の JS エンジン内蔵
 - **ネットワークインターセプト** — リクエスト/レスポンスの監視・書き換え
-- **マルチタブ** — 複数ページの並行操作、BrowserContext によるセッション分離
+- **マルチタブ** — 複数ページの並行操作、Cookie はページごとに分離（MCP の `page_id`）
 
 ## 実サイト互換性（30サイトテスト、2026-04-05 時点）
 
@@ -76,17 +76,34 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 | ツール | 説明 | 入力例 |
 |--------|------|--------|
-| `browse` | URL を開いてコンテンツ取得 | `url`, `format` (text/html/json/markdown), `max_length`, `reload` |
-| `semantic_tree` | ページの構造化表現を取得 | `url`, `max_depth` |
-| `query` | CSS セレクターで要素を検索 | `url`, `selector`, `attribute`, `limit`, `offset` |
-| `evaluate` | 渡した JavaScript をページ上で実行 | `url`, `script`, `format` (result/markdown) |
-| `interact` | 要素のクリック・フォーム入力・フォーム送信 | `url`, `selector`, `action` (click/fill/submit), `value` |
+| `browse` | URL を開いてコンテンツ取得。`page_id` を返す | `url`, `format` (text/html/json/markdown), `max_length`, `reload` |
+| `semantic_tree` | ページの構造化表現を取得 | `page_id`, `max_depth` |
+| `query` | CSS セレクターで要素を検索 | `page_id`, `selector`, `attribute`, `limit`, `offset` |
+| `evaluate` | 渡した JavaScript をページ上で実行 | `page_id`, `script`, `format` (result/markdown) |
+| `interact` | 要素のクリック・フォーム入力・フォーム送信 | `page_id`, `selector`, `action` (click/fill/submit), `value` |
+| `close_page` | 保持しているページを閉じて、Cookie を破棄 | `page_id` |
 
-どのツールも `js`（既定は `false`）を受け取ります。
+`close_page` 以外は、`page_id` の代わりに `url` と `js`（既定は `false`）でもページを指定できます。
 
-`interact` の `selector` には、`semantic_tree` が返す NodeID を `node:12` の形でも指定できます。`semantic_tree` と同じ `url` と `js` を渡してください。
+`interact` の `selector` には、同じページの `semantic_tree` が返す NodeID を `node:12` の形でも指定できます。
 
-クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付くので、続きはその URL を指定します。POST は自動で再送しません。Cookie はページごとに保持し、そのページからの移動先に引き継ぎます。
+クリックや送信で別のページへ移ると、結果に `navigated: <URL>` が付きます。`page_id` はそのまま使えます。`url` で指定しているときは、続きに移動先の URL を渡します。POST は自動で再送しません。
+
+#### ページの保持（`page_id`）
+
+`browse` に `url` を渡すと、本文の前に `page_id: p_k3x9a2qf` のような 1 件が付きます。続きの操作に渡すと、入力途中の値を保ったまま操作でき、リンクやフォームで移動しても Cookie を引き継ぎます。
+
+```text
+browse    {"url": "https://example.com/login"}                                    → page_id: p_k3x9a2qf
+interact  {"page_id": "p_k3x9a2qf", "selector": "#user", "action": "fill", "value": "taro"}
+interact  {"page_id": "p_k3x9a2qf", "selector": "button", "action": "click"}      → navigated: https://example.com/home
+browse    {"page_id": "p_k3x9a2qf", "url": "https://example.com/settings"}        → ログインしたまま開く
+```
+
+- Cookie はページごとに分かれています。`url` だけで新しく開いたページは、ログインしていない状態から始まります。ログインしたまま別の URL を開くには、`browse` に `page_id` と `url` の両方を渡します。両方を受け取るのは `browse` だけです。
+- `js` は開いたときの指定が続くので、`page_id` と一緒に渡す必要はありません。`js` なしで開いたページを、あとから `js: true` に変えることはできません。
+- 30 分使わないページと、50 件を超えた分の古いページは自動で閉じます。サーバーを再起動したときも消えます。閉じたページの `page_id` を渡すと、開き直すよう促すエラーを返します。
+- `page_id` で開いたページも、`url` で指定できます。同じ URL のページが複数あるときは、最後に読み込んだものを使います。転送されたページは、転送先ではなく最初に渡した URL で指定します。
 
 入力値がページの条件（`required`、`pattern`、`min` など）を満たさないときは、フォームを送信せず、項目ごとの理由をエラーで返します。`novalidate` と `formnovalidate` があれば検証しません。
 
@@ -94,23 +111,23 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 #### 普段と違うページの知らせ
 
-`browse`、`semantic_tree`、`query`、`evaluate` は、ページが期待と違うときだけ、本文の前に短い 1 件を足します。本文はそのまま返し、`isError` は付けません。
+`browse`、`semantic_tree`、`query`、`evaluate` は、ページが期待と違うときだけ、本文の前の 1 件で知らせます（`browse` では `page_id` の次の行から）。本文はそのまま返し、`isError` は付けません。
 
 ```json
-{"content":[{"type":"text","text":"status: 500"},{"type":"text","text":"不調です"}]}
+{"content":[{"type":"text","text":"page_id: p_k3x9a2qf\nstatus: 500"},{"type":"text","text":"不調です"}]}
 ```
 
 | 行 | 意味 |
 |----|------|
 | `status: 500` | 状態番号が 200 以外 |
-| `redirected: <URL>` | 転送されて別の URL に着いた。続きの操作には、元の URL を渡します |
+| `redirected: <URL>` | 転送されて別の URL に着いた。`url` で続けるときは、元の URL を渡します |
 | `cached: loaded 3m5s ago` | 保持していた内容を返した（`browse` だけ） |
 | `blocked: ...` | ボット対策（Cloudflare、AWS WAF、DataDome、HUMAN）のページが返ってきた |
 | `needs js: ...` | ページの script が動かないと内容がほとんどない。`js: true` で読める見込みがあるか、Uzura では動かせない可能性があるかも示します |
 
 `interact` などでページを移動したときは、`navigated` の結果に `blocked` と `needs js` を足します。
 
-一度開いたページは、同じ URL なら取り直しません。最新の内容が必要なときは、`browse` に `reload: true` を渡します。Cookie は残り、入力途中の値は消えます。フォームの送信結果のページでは、送信をやり直さず、その URL を GET で開きます。
+一度開いたページは、同じ URL なら取り直しません。最新の内容が必要なときは、`browse` に `reload: true` を渡します。渡した `url` を取り直し、`page_id` だけならいまの URL を取り直します。Cookie は残り、入力途中の値は消えます。フォームの送信結果のページでは、送信をやり直さず、その URL を GET で開きます。
 
 #### ページの script
 
@@ -118,7 +135,7 @@ Claude Code の `.mcp.json` または Claude Desktop の `claude_desktop_config.
 
 script が内容を作るページなど、既定で足りないときは `js: true` を渡します。
 
-- `js: true` のページと既定のページは、同じ URL でも別に保持します。続きの操作でも同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
+- `js: true` のページと既定のページは、同じ URL でも別に保持します。`url` で続けるときは同じ値を渡してください。移動したときは、結果に `js: true` が付きます。
 - 実行時間の上限は 1 ページ 10 秒、`setTimeout` などを待つのは 1 秒までです。
 - インターネット上のページの script は、LAN や `localhost` 宛ての通信ができません（外部 script の読み込みと、script によるページ移動）。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するときは止めません。開いたページ自体が LAN や `localhost` にある場合も、手元の開発サーバーを見られるように止めません。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
@@ -204,7 +221,7 @@ internal/
 ├── network/    HTTP フェッチャー（Cookie, リダイレクト, robots.txt）
 ├── browser/    Browser / BrowserContext（セッション分離）
 ├── page/       ページライフサイクル管理
-├── mcp/        MCP サーバー（5 ツール）
+├── mcp/        MCP サーバー（6 ツール）
 ├── markdown/   DOM → Markdown 変換（readability 統合）
 ├── semantic/   セマンティックツリー構築（AI 向け構造化表現）
 ├── wpt/        WPT テストランナー
