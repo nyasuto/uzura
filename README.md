@@ -7,13 +7,14 @@
 
 AI エージェント向けのミニマルなヘッドレスブラウザです。レンダリング（CSS、画像、レイアウト、GPU）はせず、HTML から DOM を作り、必要な内容だけを短く取り出します。リンク移動、入力、送信、Cookie は、ページの script を動かさなくても使えます。script は、必要なときだけ指定して実行します。
 
-いまの入口は MCP、CLI、CDP です。Go のコードから直接使う公開 API は、まだありません（[#38](https://github.com/nyasuto/uzura/issues/38)）。
+入口は Go のパッケージ、MCP、CLI、CDP の 4 つです。
 
 MCP（Model Context Protocol）サーバー内蔵で Claude Code / Claude Desktop からそのまま使えます。CDP 互換のため、Puppeteer / chromedp からの接続にも対応。
 
 ## 特徴
 
 - **Pure Go** — cgo 不使用、`go build` でシングルバイナリを生成
+- **Go に組み込める** — `go get` だけで、ブラウザを別に用意せずに使える
 - **MCP サーバー内蔵** — Claude Code / Claude Desktop からブラウズ・クエリ・操作が可能
 - **CDP 互換** — Puppeteer、Playwright、chromedp から接続可能
 - **高速** — 100KB HTML を ~0.8ms でパース
@@ -150,6 +151,62 @@ script が内容を作るページなど、既定で足りないときは `js: t
 - 次の移動は止めません。指定した URL を開くとき、`interact` でクリックや送信をしたとき、`evaluate` に渡した script が移動するとき（その script が動かしたページ側の関数や getter の移動も、区別できないので含みます）。開いたページ自体が LAN、`localhost`、この機械にある場合も、手元の開発サーバーを見られるように止めません。
 - 未対応: ES modules、`fetch` / `XMLHttpRequest`、`localStorage`、`document.write`、後から追加した script の実行、CSP。
 
+### Go のコードから使う
+
+```bash
+go get github.com/nyasuto/uzura
+```
+
+```go
+b := uzura.New()
+p, err := b.Open(ctx, "https://example.com/login")
+if err != nil {
+	return err
+}
+user, err := p.Find("#user")
+if err != nil {
+	return err
+}
+if err := user.Fill(ctx, "taro"); err != nil {
+	return err
+}
+if _, err := user.Submit(ctx); err != nil { // リンクやボタンは Click
+	return err
+}
+fmt.Println(p.URL(), p.Markdown())
+```
+
+| 型 | できること |
+|----|------------|
+| `Browser` | `Open` でページを開く。同じ `Browser` のページは Cookie を共有するので、別のログインが必要なら `New` でもう 1 つ作る |
+| `Page` | `Text`、`Markdown`、`HTML`、`SemanticTree` で読む。`Find` と `FindAll` で要素を探す。`Goto` で移動する |
+| `Element` | `Text`、`Attr`、`HTML` で読む。`Click`、`Fill`、`Submit` で操作する。中の要素も `Find` と `FindAll` で探せる |
+
+- ページの script は既定で動きません。動かすときは `b.Open(ctx, url, uzura.WithScripts())` と指定します。できることと制限は [MCP の `js`](#ページの-script) と同じです。
+- 404 などの状態番号はエラーになりません。`StatusCode` で確かめてください。
+- `SemanticTree` が `[link#12]` のように番号を付けた要素は、`p.Find("node:12")` で取れます。LLM に番号を選ばせるときに使います。
+- エラーは `errors.Is(err, uzura.ErrNotFound)` のように見分けます。入力の条件を満たさないフォームは送信されず、項目ごとの理由が `*uzura.ValidationError` で返ります。
+- 1 つの `Page` を複数の goroutine から同時に使うことはできません。`Browser` は同時に使えます。どちらも閉じる必要はありません。
+- 渡された URL は、LAN や `localhost` でもそのまま開きます。利用者が入力した URL を開くサービスでは、先に宛先を確かめてください。
+
+関数の説明は `go doc -all github.com/nyasuto/uzura` で読めます。
+
+#### chromedp から移るとき
+
+| chromedp | uzura |
+|----------|-------|
+| `NewContext` | `uzura.New()` |
+| `Navigate` | `b.Open`、同じページで続けるなら `p.Goto` |
+| `Click`、`SendKeys`、`Submit` | `p.Find` で取った要素の `Click`、`Fill`、`Submit` |
+| `Text`、`OuterHTML`、`AttributeValue` | 要素の `Text`、`HTML`、`Attr` |
+| `Nodes` | `p.FindAll` |
+| `WaitVisible` など | 不要。`Open` と `Click` は、移動先を読み込み終えてから戻る |
+| `Evaluate`、`Screenshot` | なし |
+
+#### 互換性
+
+v1 までは、使い方が変わる更新もあります。そのときは PR のタイトルに `!` を付け、直し方をここに書きます。
+
 ### CLI
 
 ```bash
@@ -226,6 +283,8 @@ make e2e
 ## アーキテクチャ
 
 ```
+*.go            公開する Go API（Browser / Page / Element）
+cmd/uzura/      CLI
 internal/
 ├── dom/        DOM ツリーとノード型（WHATWG 準拠）
 ├── html/       HTML パーサー（golang.org/x/net/html アダプター）
@@ -233,7 +292,6 @@ internal/
 ├── js/         JavaScript エンジン（goja 統合、ES6 対応）
 ├── cdp/        CDP WebSocket サーバー
 ├── network/    HTTP フェッチャー（Cookie, リダイレクト, robots.txt）
-├── browser/    Browser / BrowserContext（セッション分離）
 ├── page/       ページライフサイクル管理
 ├── mcp/        MCP サーバー（6 ツール）
 ├── markdown/   DOM → Markdown 変換（readability 統合）
