@@ -225,8 +225,8 @@ func (b *docBinder) stepProblems(el *dom.Element, format valueFormat, value *big
 // Only an empty first option of a drop-down counts as a placeholder.
 func hasChoice(sel *dom.Element) bool {
 	size, _ := strconv.Atoi(sel.GetAttribute("size"))
-	all := options(sel)
-	for _, opt := range selectedOptions(sel) {
+	all := dom.Options(sel)
+	for _, opt := range dom.SelectedOptions(sel) {
 		placeholder := opt == all[0] && controlValue(opt) == "" && opt.ParentNode() == dom.Node(sel) &&
 			!sel.HasAttribute("multiple") && size <= 1
 		if !placeholder {

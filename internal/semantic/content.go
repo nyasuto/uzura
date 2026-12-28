@@ -2,7 +2,6 @@ package semantic
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/nyasuto/uzura/internal/dom"
 )
@@ -37,11 +36,7 @@ func isHeading(tag string) bool {
 
 func (b *Builder) processHeading(elem *dom.Element) *SemanticNode {
 	sn := b.makeNode("heading", elem)
-	text := strings.TrimSpace(elem.TextContent())
-	if len(text) > 100 {
-		text = text[:100] + "…"
-	}
-	sn.Name = text
+	sn.Name = shortText(elem)
 	return sn
 }
 
@@ -55,9 +50,13 @@ func (b *Builder) processList(elem *dom.Element) *SemanticNode {
 		}
 		liNode := &SemanticNode{
 			Role: "listitem",
-			Name: truncateText(li.TextContent(), 100),
+			Name: shortText(li),
 		}
 		sn.Children = append(sn.Children, liNode)
+	}
+	if len(sn.Children) > 0 {
+		// The items already have the text of the list.
+		sn.Name = elem.GetAttribute("aria-label")
 	}
 	return sn
 }
@@ -113,11 +112,12 @@ func walkElements(parent dom.Node, fn func(*dom.Element)) {
 	}
 }
 
-// truncateText trims whitespace and truncates text to maxLen characters.
-func truncateText(s string, maxLen int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > maxLen {
-		return s[:maxLen] + "…"
-	}
-	return s
+// maxNameLength is the length in bytes up to which names are kept whole.
+const maxNameLength = 100
+
+// shortText returns the visible text of an element, cut to maxNameLength. It is
+// a single line, because each node of the tree is written on one. Elements with
+// one of the names in skip are left out.
+func shortText(elem *dom.Element, skip ...string) string {
+	return dom.CleanTextLine(elem, dom.LineOptions{Skip: skip, MaxLen: maxNameLength})
 }

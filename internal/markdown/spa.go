@@ -31,7 +31,7 @@ func DetectSPA(doc *dom.Document) bool {
 		return false
 	}
 
-	text := strings.TrimSpace(dom.CleanTextContent(body))
+	text := strings.TrimSpace(dom.CleanTextContent(body, "select"))
 
 	// Empty body is a strong SPA signal
 	if text == "" {

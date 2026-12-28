@@ -42,7 +42,7 @@ func (vm *VM) Fill(ctx context.Context, el *dom.Element, value string) error {
 			return ErrDisabled
 		}
 		if el.LocalName() == "select" {
-			before := selectedOptions(el)
+			before := dom.SelectedOptions(el)
 			if !setControlValue(el, value) {
 				for _, opt := range before {
 					setBoolAttribute(opt, "selected", true)

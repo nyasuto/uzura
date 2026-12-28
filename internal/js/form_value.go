@@ -16,10 +16,12 @@ func controlValue(el *dom.Element) string {
 		}
 	case "option":
 		if !el.HasAttribute("value") {
+			// This is what the form submits. dom.CleanTextLine is for display:
+			// it leaves out hidden text and may cut the rest.
 			return strings.Join(strings.Fields(el.TextContent()), " ")
 		}
 	case "select":
-		if selected := selectedOptions(el); len(selected) > 0 {
+		if selected := dom.SelectedOptions(el); len(selected) > 0 {
 			return controlValue(selected[0])
 		}
 		return ""
@@ -43,47 +45,12 @@ func setControlValue(el *dom.Element, value string) bool {
 		return true
 	}
 	found := false
-	for _, opt := range options(el) {
+	for _, opt := range dom.Options(el) {
 		match := !found && controlValue(opt) == value
 		setBoolAttribute(opt, "selected", match)
 		found = found || match
 	}
 	return found
-}
-
-func options(sel *dom.Element) []*dom.Element {
-	var result []*dom.Element
-	walkElements(sel, func(el *dom.Element) {
-		if el.LocalName() == "option" {
-			result = append(result, el)
-		}
-	})
-	return result
-}
-
-// selectedOptions returns the chosen options. A drop-down with no explicit
-// choice shows, and therefore submits, its first enabled option.
-func selectedOptions(sel *dom.Element) []*dom.Element {
-	var selected []*dom.Element
-	var first *dom.Element
-	for _, opt := range options(sel) {
-		if opt.HasAttribute("selected") {
-			selected = append(selected, opt)
-		}
-		if first == nil && !opt.HasAttribute("disabled") {
-			first = opt
-		}
-	}
-	if sel.HasAttribute("multiple") {
-		return selected
-	}
-	if len(selected) > 0 {
-		return selected[len(selected)-1:]
-	}
-	if first != nil {
-		return []*dom.Element{first}
-	}
-	return nil
 }
 
 func inputType(el *dom.Element) string {

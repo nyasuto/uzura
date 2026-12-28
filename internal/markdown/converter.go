@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nyasuto/uzura/internal/dom"
 )
@@ -13,17 +14,16 @@ var reExcessiveBlankLines = regexp.MustCompile(`\n{3,}`)
 
 // Convert transforms a DOM node subtree into Markdown text.
 func Convert(node dom.Node) string {
-	var sb strings.Builder
-	c := &converter{buf: &sb}
+	c := &converter{buf: &writer{}}
 	c.walk(node)
-	result := strings.TrimSpace(sb.String())
+	result := strings.TrimSpace(c.buf.String())
 	// Normalize excessive blank lines (3+ newlines → 2)
 	result = reExcessiveBlankLines.ReplaceAllString(result, "\n\n")
 	return result + "\n"
 }
 
 type converter struct {
-	buf       *strings.Builder
+	buf       *writer
 	listDepth int
 	inPre     bool
 }
@@ -48,10 +48,20 @@ func (c *converter) handleText(n dom.Node) {
 		c.buf.WriteString(text)
 		return
 	}
-	// Collapse whitespace in normal flow
-	text = collapseWhitespace(text)
-	if text != "" {
-		c.buf.WriteString(text)
+	// Collapse white space in normal flow.
+	words := strings.FieldsFunc(text, dom.IsCollapsibleSpace)
+	if len(words) == 0 {
+		if text != "" {
+			c.buf.writeSpace()
+		}
+		return
+	}
+	if strings.IndexFunc(text, dom.IsCollapsibleSpace) == 0 {
+		c.buf.writeSpace()
+	}
+	c.buf.WriteString(strings.Join(words, " "))
+	if last, _ := utf8.DecodeLastRuneInString(text); dom.IsCollapsibleSpace(last) {
+		c.buf.writeSpace()
 	}
 }
 
@@ -94,6 +104,14 @@ func (c *converter) handleElement(el *dom.Element) {
 		c.handleBlockquote(el)
 	case "table":
 		c.handleTable(el)
+	case "select":
+		if summary, ok := dom.SelectSummary(el); ok {
+			c.buf.WriteString(summary)
+		} else {
+			c.walkChildren(el)
+		}
+	case "datalist":
+		return
 	case "svg":
 		// Skip SVG elements entirely — they bloat markdown output
 		return
@@ -230,10 +248,9 @@ func (c *converter) walkLiChildren(li *dom.Element) {
 func (c *converter) handleBlockquote(el *dom.Element) {
 	c.ensureBlankLine()
 	// Convert children only (not the blockquote itself) to avoid infinite recursion
-	var inner strings.Builder
-	ic := &converter{buf: &inner}
+	ic := &converter{buf: &writer{}}
 	ic.walkChildren(el)
-	text := strings.TrimSpace(inner.String())
+	text := strings.TrimSpace(ic.buf.String())
 	for _, line := range strings.Split(text, "\n") {
 		c.buf.WriteString("> ")
 		c.buf.WriteString(line)
@@ -320,7 +337,7 @@ func collectCells(tr *dom.Element) []string {
 		if el, ok := child.(*dom.Element); ok {
 			tag := el.LocalName()
 			if tag == "td" || tag == "th" {
-				cells = append(cells, strings.TrimSpace(el.TextContent()))
+				cells = append(cells, dom.CleanTextLine(el, dom.LineOptions{}))
 			}
 		}
 	}
@@ -345,21 +362,4 @@ func (c *converter) ensureBlankLine() {
 			c.buf.WriteString("\n\n")
 		}
 	}
-}
-
-func collapseWhitespace(s string) string {
-	var sb strings.Builder
-	inSpace := false
-	for _, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			if !inSpace {
-				sb.WriteRune(' ')
-				inSpace = true
-			}
-		} else {
-			sb.WriteRune(r)
-			inSpace = false
-		}
-	}
-	return sb.String()
 }

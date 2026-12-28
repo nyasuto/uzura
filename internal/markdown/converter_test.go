@@ -257,3 +257,30 @@ func TestConvert_ExcessiveBlankLinesNormalized(t *testing.T) {
 		t.Errorf("content should be preserved: %q", got)
 	}
 }
+
+func TestConvert_WhitespaceAndSelect(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{"indented source", "<div>\n  <h2>\n Title\n </h2>\n\n  <div>\n </div>\n <p>\n one </p>\n <p>two</p></div>", "## Title\n\none\n\ntwo\n"},
+		{"space between inline elements", "<p><b>a</b> <i>b</i> c</p>", "**a** *b* c\n"},
+		{"line break", "<p>a<br>\n  b</p>", "a\nb\n"},
+		{"code keeps its spaces", "<pre><code>if a {\n    b\n}</code></pre>", "```\nif a {\n    b\n}\n```\n"},
+		{"cell on several lines", "<table><tr><td>\n a\n <b>b</b></td><td>c</td></tr></table>", "| a b | c |\n| --- | --- |\n"},
+		{"non-breaking and ideographic spaces", "<p>a&nbsp;&nbsp;b　c</p>", "a b　c\n"},
+		{"inline code between words", "<p>use <code>a  b</code> here</p>", "use `a  b` here\n"},
+		{"nested list", "<ul>\n <li> a\n  <ul>\n   <li> b </li>\n  </ul>\n </li>\n</ul>", "- a\n\n  - b\n"},
+		{"datalist", "<p>a<datalist><option>b</datalist></p>", "a\n"},
+		{"select without an end tag", "<select><option>x</form><p>text</p>", "x\n\ntext\n"},
+		{"select", "<p>Region <select><option>All<option selected>Japan</select></p>", "Region [select: Japan (2 options)]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Convert(parseHTML(t, tt.html)); got != tt.want {
+				t.Errorf("Convert() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

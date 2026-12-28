@@ -168,3 +168,34 @@ func TestContentInLandmark(t *testing.T) {
 		t.Errorf("child[2].Role = %q, want %q", main.Children[2].Role, "image")
 	}
 }
+
+func TestNamesAreShortLines(t *testing.T) {
+	tests := []struct {
+		name string
+		html string
+		want string
+	}{
+		{"link over several lines", "<a href='/a'>\n  <span>one</span>\n\n  two\n</a>", "[link#1] one two → /a\n"},
+		{"list is not repeated by its name", "<ul>\n<li>\n one\n <b>two</b></li></ul>", "[list]\n  [listitem] one two\n"},
+		{"labeled list", "<ul aria-label='Menu'><li>one</li></ul>", "[list] Menu\n  [listitem] one\n"},
+		{"list without direct items", "<ul><div><li>one</li></div><a href='/a'>two</a></ul>", "[list] one two\n"},
+		{"icon hidden from screen readers", "<button><i aria-hidden='true'>×</i></button><a href='/a'>Home <i aria-hidden='true'>→</i></a>", "[button#1] ×\n[link#2] Home → /a\n"},
+		{"empty label", "<label for=q><i aria-hidden='true'>Q</i></label><input id=q placeholder=Search>", "[textbox#1] Search\n"},
+		{"label for a select around it", "<label for=s>Region <select id=s><option>All</select></label>", "[combobox#1] Region → All\n"},
+		{"select with a role", "<select role=listbox><option>a<option selected>b</select>", "[listbox] [select: b (2 options)]\n"},
+		{"label around a select", "<label>Region <select><option>All<option selected>Japan</select></label>", "[combobox#1] Region → Japan\n"},
+		{"select with a group", "<select name=b><optgroup label=g><option>a<option>b</optgroup></select>", "[combobox#1] b → a\n"},
+		{"text is not cut within a character", "<h1>" + strings.Repeat("あ", 40) + "</h1>", "[heading] " + strings.Repeat("あ", 33) + "…\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got strings.Builder
+			for _, n := range parseHTML(t, "<body>"+tt.html+"</body>").Nodes {
+				got.WriteString(n.Format(0))
+			}
+			if got.String() != tt.want {
+				t.Errorf("got:\n%swant:\n%s", got.String(), tt.want)
+			}
+		})
+	}
+}

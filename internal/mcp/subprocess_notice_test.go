@@ -33,6 +33,7 @@ func TestSubprocess_Notice(t *testing.T) {
 	page("/challenge", 403, "Cf-Mitigated: challenge", `<noscript>Enable JavaScript and cookies to continue</noscript>`+app)
 	page("/widget", 200, "", `<p>ログイン</p><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>`)
 	page("/app", 200, "", `<div id="root"></div>`+app)
+	page("/menu-app", 200, "", `<header><select id="lang"><option>English</option></select></header><div id="root"></div>`+app)
 	page("/header", 200, "", `<header>My App</header><noscript>JavaScriptを有効にしてください</noscript>`+app)
 	page("/module", 200, "", `<div id="root"></div><script type="module" src="/app.js"></script>`)
 	page("/fills", 200, "", `<p id="p"></p><script>document.getElementById("p").textContent = "script ran"</script>`)
@@ -73,6 +74,7 @@ func TestSubprocess_Notice(t *testing.T) {
 		{"/challenge", false, "status: 403\nblocked: bot protection (Cloudflare) answered instead of the page", ""},
 		{"/widget", false, "", "ログイン"},
 		{"/app", false, tryJS, ""},
+		{"/menu-app", false, tryJS, "English"},
 		{"/app", true, lacks, ""},
 		{"/header", false, tryJS, "My App"},
 		{"/header", true, "", "My App"},

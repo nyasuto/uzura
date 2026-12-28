@@ -127,7 +127,7 @@ func BrowseTool() Tool {
 			"type": "string",
 			"enum": ["text", "html", "json", "markdown"],
 			"default": "text",
-			"description": "出力フォーマット"
+			"description": "出力フォーマット。選択欄は [select: 選択中の項目 (件数 options)] に縮める。選択肢の一覧は query の selector: select[name=x] option、attribute: value で取る"
 		},
 		"max_length": {
 			"type": "integer",

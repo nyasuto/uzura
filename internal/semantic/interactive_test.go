@@ -222,8 +222,8 @@ func TestWrappingLabel(t *testing.T) {
 		t.Errorf("Role = %q, want %q", result.Nodes[0].Role, "textbox")
 	}
 	// The wrapping label text includes the input's text content, which is empty
-	if result.Nodes[0].Name != "Username " {
-		t.Errorf("Name = %q, want %q", result.Nodes[0].Name, "Username ")
+	if result.Nodes[0].Name != "Username" {
+		t.Errorf("Name = %q, want %q", result.Nodes[0].Name, "Username")
 	}
 }
 

@@ -76,7 +76,7 @@ func (b *docBinder) formEntries(form, submitter *dom.Element) []formEntry {
 				continue
 			}
 		case "select":
-			for _, opt := range selectedOptions(el) {
+			for _, opt := range dom.SelectedOptions(el) {
 				if !opt.HasAttribute("disabled") {
 					entries = append(entries, formEntry{name: name, value: controlValue(opt)})
 				}
