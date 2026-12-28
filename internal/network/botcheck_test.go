@@ -25,6 +25,8 @@ func TestDetectBotCheck(t *testing.T) {
 		{"login form with a Turnstile widget", http.Header{"Cf-Ray": {"1"}}, 200,
 			`<form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></form>`, ""},
 		{"the site's own 403 behind Cloudflare", http.Header{"Cf-Ray": {"1"}, "Server": {"cloudflare"}}, 403, `<h1>Members only</h1>`, ""},
+		{"the site's own 403 with a Turnstile widget", http.Header{"Cf-Ray": {"1"}}, 403,
+			`<h1>Members only</h1><form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></form>`, ""},
 		{"site down behind Cloudflare", http.Header{"Cf-Ray": {"1"}, "Server": {"cloudflare"}}, 503, `<p>Maintenance. Ray ID: 1</p>`, ""},
 		{"missing article about px-captcha", nil, 404, `px-captcha`, ""},
 	}

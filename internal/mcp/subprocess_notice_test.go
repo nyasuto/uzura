@@ -37,6 +37,10 @@ func TestSubprocess_Notice(t *testing.T) {
 	page("/module", 200, "", `<div id="root"></div><script type="module" src="/app.js"></script>`)
 	page("/fills", 200, "", `<p id="p"></p><script>document.getElementById("p").textContent = "script ran"</script>`)
 	page("/form", 200, "", `<form><input name="q" placeholder="検索"></form>`+app)
+	page("/spinner", 200, "", `<h1>一覧</h1><a href="/ok">本文へ</a><div class="spinner">Loading...</div>`+app)
+	page("/loading", 200, "", `<h1>My App</h1><p>Loading...</p>`+app)
+	page("/closed", 200, "", `<h1>図書館からのお知らせ</h1><p>館内の設備点検のため、明日は終日休館します。ご不便をおかけしますが、よろしくお願いします。</p>
+		<noscript>JavaScriptを有効にしてください</noscript>`+app)
 	page("/blank", 200, "", ``)
 	mux.HandleFunc("/app.js", func(http.ResponseWriter, *http.Request) {})
 	ts := httptest.NewServer(mux)
@@ -67,6 +71,9 @@ func TestSubprocess_Notice(t *testing.T) {
 		{"/fills", false, tryJS, ""},
 		{"/fills", true, "", "script ran"},
 		{"/form", false, "", ""},
+		{"/spinner", false, "", "本文へ"},
+		{"/loading", false, tryJS, "My App"},
+		{"/closed", false, "", "休館"},
 		{"/blank", false, "", ""},
 	}
 	p := startMCP(t)

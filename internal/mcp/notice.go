@@ -13,8 +13,9 @@ import (
 )
 
 // maxPlaceholderLength is the length in runes up to which the text of a page
-// that asks for JavaScript is taken for a placeholder.
-const maxPlaceholderLength = 200
+// that asks for JavaScript is taken for a placeholder. It has to be short: many
+// sites ask on every page, also on one that only says that they are closed.
+const maxPlaceholderLength = 50
 
 // contentResult returns text as the result of a tool. A notice goes before it
 // as an item of its own, so that it cannot be mistaken for page content.
@@ -98,9 +99,8 @@ func isPlaceholder(doc *dom.Document) bool {
 	if !markdown.DetectSPA(doc) {
 		return false
 	}
-	if visibleText(doc) != "" {
-		return true
-	}
+	// This also goes for a page that says "Loading...": a stylesheet, which is
+	// not read here, often hides that until a script needs it.
 	el, err := doc.DocumentElement().QuerySelector(`a[href], button, select, textarea, input:not([type="hidden"])`)
 	return err == nil && el == nil
 }
@@ -119,12 +119,13 @@ func asksForScripts(doc *dom.Document) bool {
 	return false
 }
 
+// visibleText returns the text of the page with single spaces.
 func visibleText(doc *dom.Document) string {
 	body := doc.Body()
 	if body == nil {
 		return ""
 	}
-	return strings.TrimSpace(dom.CleanTextContent(body))
+	return strings.Join(strings.Fields(dom.CleanTextContent(body)), " ")
 }
 
 func hasModuleScript(doc *dom.Document) bool {
