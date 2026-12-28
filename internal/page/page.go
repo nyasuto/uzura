@@ -88,6 +88,7 @@ type Page struct {
 	vmOptions          []js.Option
 	networkObserver    NetworkObserver
 	requestInterceptor RequestInterceptor
+	consoleObserver    js.ConsoleCallback
 	closeObserver      CloseObserver
 	closed             bool
 	enableScripts      bool
@@ -137,16 +138,18 @@ func New(opts *Options) *Page {
 	}
 	id := fmt.Sprintf("page-%d", pageIDCounter.Add(1))
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Page{
+	p := &Page{
 		id:                 id,
 		ctx:                ctx,
 		cancel:             cancel,
 		fetcher:            f,
-		vmOptions:          vmOpts,
 		networkObserver:    obs,
 		requestInterceptor: intercept,
 		enableScripts:      enableScripts,
 	}
+	// First, so that an option of the caller takes precedence.
+	p.vmOptions = append([]js.Option{js.WithConsoleCallback(p.emitConsole)}, vmOpts...)
+	return p
 }
 
 // ID returns the unique identifier for this page.
@@ -179,16 +182,22 @@ func (p *Page) Close() error {
 	p.closed = true
 	obs := p.closeObserver
 	cancel := p.cancel
+	vm := p.vm
 	p.vm = nil
 	p.doc = nil
 	p.url = ""
 	p.respHeaders = nil
 	p.respStatusCode = 0
 	p.networkObserver = nil
+	p.consoleObserver = nil
 	p.requestInterceptor = nil
 	p.closeObserver = nil
 	p.cancel = nil
 	p.mu.Unlock()
+
+	if vm != nil {
+		vm.End()
+	}
 
 	// Cancel the page context to abort any in-flight operations.
 	if cancel != nil {
@@ -222,6 +231,22 @@ func (p *Page) SetNetworkObserver(obs NetworkObserver) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.networkObserver = obs
+}
+
+// SetConsoleObserver sets the callback for what scripts write to the console.
+func (p *Page) SetConsoleObserver(obs js.ConsoleCallback) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.consoleObserver = obs
+}
+
+func (p *Page) emitConsole(method string, args []interface{}) {
+	p.mu.Lock()
+	obs := p.consoleObserver
+	p.mu.Unlock()
+	if obs != nil {
+		obs(method, args)
+	}
 }
 
 // SetRequestInterceptor sets or clears the request interceptor.

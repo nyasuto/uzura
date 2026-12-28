@@ -200,7 +200,8 @@ func (vm *VM) WrapNode(n dom.Node) goja.Value {
 	return vm.binder.wrapNode(n)
 }
 
-// NodeOf returns the node that a script object stands for, or nil.
+// NodeOf returns the node that a script object stands for, or nil. Call it
+// within Guard: looking at an object can run code of the page.
 func (vm *VM) NodeOf(v goja.Value) dom.Node {
 	obj, ok := v.(*goja.Object)
 	if !ok || vm.binder == nil {

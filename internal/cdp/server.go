@@ -182,13 +182,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handle(sess *Session, req Request) {
 	resp, events := s.dispatch(sess, req)
 	resp.SessionID = req.SessionID
-	_ = sess.WriteJSON(resp)
+	messages := []interface{}{resp}
 	for _, evt := range events {
 		if evt.SessionID == "" {
 			evt.SessionID = req.SessionID
 		}
-		_ = sess.WriteJSON(evt)
+		messages = append(messages, evt)
 	}
+	_ = sess.WriteJSON(messages...)
 }
 
 func (s *Server) addSession(sess *Session) {
@@ -267,7 +268,7 @@ func (s *Server) dispatch(sess *Session, req Request) (Response, []Event) {
 		h, sh, found := sc.lookup(req.Method)
 		if found {
 			if sh != nil {
-				result, events, err := sh(sess, req.Params)
+				result, events, err := sh(sess.target(req.SessionID), req.Params)
 				if err != nil {
 					return Response{
 						ID:    req.ID,

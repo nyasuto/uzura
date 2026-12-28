@@ -52,6 +52,7 @@ func (b *docBinder) makeDocumentObj() *goja.Object {
 	// nodeType = 9 (Document) — required for CDP subtype detection.
 	_ = obj.Set("nodeType", 9)
 	_ = obj.Set("nodeName", "#document")
+	b.addNodeJSON(obj)
 
 	_ = obj.DefineAccessorProperty("title",
 		b.vm.runtime.ToValue(func(call goja.FunctionCall) goja.Value {

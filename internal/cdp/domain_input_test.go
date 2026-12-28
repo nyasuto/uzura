@@ -16,16 +16,18 @@ import (
 
 // client talks to a server set up like the real one.
 type client struct {
-	t      *testing.T
-	ctx    context.Context
-	conn   *websocket.Conn
-	nextID int
-	events []clientEvent // events since the last call to call
+	t       *testing.T
+	ctx     context.Context
+	conn    *websocket.Conn
+	nextID  int
+	session string        // for requests, or "" for the first page
+	events  []clientEvent // events since the last call to call
 }
 
 type clientEvent struct {
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
+	Method    string          `json:"method"`
+	SessionID string          `json:"sessionId"`
+	Params    json.RawMessage `json:"params"`
 }
 
 func newClient(t *testing.T, scripts bool, pages map[string]string) (c *client, siteURL string) {
@@ -56,7 +58,7 @@ func newClient(t *testing.T, scripts bool, pages map[string]string) (c *client, 
 func (c *client) send(method string, params interface{}) int {
 	c.t.Helper()
 	c.nextID++
-	sendRPC(c.t, c.ctx, c.conn, map[string]interface{}{"id": c.nextID, "method": method, "params": params})
+	sendRPC(c.t, c.ctx, c.conn, map[string]interface{}{"id": c.nextID, "method": method, "params": params, "sessionId": c.session})
 	return c.nextID
 }
 
@@ -95,21 +97,9 @@ func (c *client) try(method string, params interface{}) rpcResponse {
 	c.t.Helper()
 	c.events = nil
 	resp := c.wait(c.send(method, params))
-	if resp.Error == nil && method != "Runtime.enable" {
-		// The last event of a navigation tells that all have arrived.
-		c.collect()
-	}
-	return resp
-}
-
-func (c *client) collect() {
-	c.t.Helper()
+	// The server sends the events of a request before it answers a later one.
 	c.wait(c.send("Page.enable", nil))
-	for c.has("Page.lifecycleEvent") && !c.has("Page.frameStoppedLoading") {
-		var evt clientEvent
-		_ = json.Unmarshal(readRPC(c.t, c.ctx, c.conn), &evt)
-		c.events = append(c.events, evt)
-	}
+	return resp
 }
 
 func (c *client) has(method string) bool {

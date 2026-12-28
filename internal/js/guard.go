@@ -13,6 +13,14 @@ import (
 // gets an error instead of exhausting memory.
 const maxCallStackSize = 2000
 
+// ErrDocumentGone is returned for scripts whose document was replaced or closed
+// before they finished.
+var ErrDocumentGone = errors.New("the page navigated or was closed")
+
+// End stops the script that is running, if any, and lets no further one start.
+// The owner of the VM calls it when the document is gone, from any goroutine.
+func (vm *VM) End() { vm.end() }
+
 // guard runs fn with ctx as its limit. Once ctx is done the running script is
 // interrupted and no further page code is started. A Go panic raised by a
 // native binding is returned as an error. Guards may be nested.
@@ -20,6 +28,12 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
+	if vm.life.Err() != nil {
+		return ErrDocumentGone
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(vm.life, cancel)()
 
 	outer := vm.ctx
 	vm.ctx = ctx
@@ -37,6 +51,9 @@ func (vm *VM) guard(ctx context.Context, fn func() error) (err error) {
 			// hit whatever runs next on this VM.
 			<-interrupted
 			vm.runtime.ClearInterrupt()
+		}
+		if vm.life.Err() != nil {
+			err = ErrDocumentGone
 		}
 		vm.ctx = outer
 	}()
@@ -97,7 +114,7 @@ func (vm *VM) RunTimers(ctx context.Context, settle time.Duration) error {
 				return nil
 			}
 			select {
-			case <-ctx.Done():
+			case <-vm.ctx.Done():
 				return ctx.Err()
 			case <-time.After(time.Until(entry.fireAt)):
 			}

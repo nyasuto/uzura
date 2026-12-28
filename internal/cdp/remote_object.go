@@ -3,6 +3,9 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
+	"strconv"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -11,12 +14,14 @@ import (
 
 // RemoteObject is the CDP Runtime.RemoteObject structure.
 type RemoteObject struct {
-	Type        string      `json:"type"`
-	Subtype     string      `json:"subtype,omitempty"`
-	ClassName   string      `json:"className,omitempty"`
-	Value       interface{} `json:"value,omitempty"`
-	Description string      `json:"description,omitempty"`
-	ObjectID    string      `json:"objectId,omitempty"`
+	Type      string      `json:"type"`
+	Subtype   string      `json:"subtype,omitempty"`
+	ClassName string      `json:"className,omitempty"`
+	Value     interface{} `json:"value,omitempty"`
+	// Unserializable is a value that JSON cannot express, as JavaScript.
+	Unserializable string `json:"unserializableValue,omitempty"`
+	Description    string `json:"description,omitempty"`
+	ObjectID       string `json:"objectId,omitempty"`
 }
 
 // ObjectStore manages remote object references for a CDP session.
@@ -89,52 +94,58 @@ func (s *ObjectStore) Value(vm *js.VM, id string) (goja.Value, error) {
 	return vm.Runtime().ToValue(stored), nil
 }
 
+// serializePrimitive converts a value that is copied to the client in any case.
+func serializePrimitive(v interface{}) (ro RemoteObject, ok bool) {
+	switch val := v.(type) {
+	case bool:
+		return RemoteObject{Type: "boolean", Value: val}, true
+	case string:
+		return RemoteObject{Type: "string", Value: val}, true
+	case int:
+		return serializePrimitive(int64(val))
+	case int64:
+		return RemoteObject{Type: "number", Value: val, Description: strconv.FormatInt(val, 10)}, true
+	case float64:
+		name := ""
+		switch {
+		case math.IsNaN(val):
+			name = "NaN"
+		case math.IsInf(val, 1):
+			name = "Infinity"
+		case math.IsInf(val, -1):
+			name = "-Infinity"
+		case val == 0 && math.Signbit(val):
+			name = "-0"
+		default:
+			return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}, true
+		}
+		return RemoteObject{Type: "number", Unserializable: name, Description: name}, true
+	case *big.Int:
+		text := val.String() + "n"
+		return RemoteObject{Type: "bigint", Unserializable: text, Description: text}, true
+	}
+	return RemoteObject{}, false
+}
+
 // SerializeValue converts a Go value to a CDP RemoteObject.
 // For complex types (objects, arrays), it stores them and assigns objectIds.
 func (s *ObjectStore) SerializeValue(v interface{}) RemoteObject {
 	if v == nil {
 		return RemoteObject{Type: "undefined"}
 	}
-
-	switch val := v.(type) {
-	case bool:
-		return RemoteObject{Type: "boolean", Value: val}
-	case string:
-		return RemoteObject{Type: "string", Value: val}
-	case int64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case float64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}
-	case int:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case []interface{}:
-		id := s.Store(val)
-		return RemoteObject{
-			Type:        "object",
-			Subtype:     "array",
-			ClassName:   "Array",
-			Description: fmt.Sprintf("Array(%d)", len(val)),
-			ObjectID:    id,
-		}
-	case map[string]interface{}:
-		id := s.Store(val)
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   "Object",
-			Description: "Object",
-			ObjectID:    id,
-		}
-	default:
-		// For other types (including DOM proxy objects), store and return objectId.
-		id := s.Store(val)
-		desc := fmt.Sprintf("%v", val)
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   "Object",
-			Description: desc,
-			ObjectID:    id,
-		}
+	if ro, ok := serializePrimitive(v); ok {
+		return ro
 	}
+	ro := RemoteObject{Type: "object", ClassName: "Object", ObjectID: s.Store(v)}
+	switch val := v.(type) {
+	case []interface{}:
+		ro.Subtype, ro.ClassName, ro.Description = "array", "Array", fmt.Sprintf("Array(%d)", len(val))
+	case map[string]interface{}:
+		ro.Description = "Object"
+	default: // such as DOM proxy objects
+		ro.Description = fmt.Sprintf("%v", val)
+	}
+	return ro
 }
 
 // SerializeGojaValue converts a raw goja.Value to a CDP RemoteObject.
@@ -144,71 +155,43 @@ func (s *ObjectStore) SerializeGojaValue(v goja.Value) RemoteObject {
 		return RemoteObject{Type: "undefined"}
 	}
 	if goja.IsNull(v) {
-		return RemoteObject{Type: "object", Subtype: "null"}
+		return RemoteObject{Type: "object", Subtype: "null", Value: json.RawMessage("null")}
 	}
-
-	exported := v.Export()
-
-	switch val := exported.(type) {
-	case bool:
-		return RemoteObject{Type: "boolean", Value: val}
-	case string:
-		return RemoteObject{Type: "string", Value: val}
-	case int64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	case float64:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%v", val)}
-	case int:
-		return RemoteObject{Type: "number", Value: val, Description: fmt.Sprintf("%d", val)}
-	}
-
-	// Complex type — store the raw goja.Value to preserve JS identity.
-	id := s.Store(v)
-
-	if obj, ok := v.(*goja.Object); ok {
-		// Check if it's a DOM node by looking for nodeType property.
-		nodeType := obj.Get("nodeType")
-		if nodeType != nil && !goja.IsUndefined(nodeType) {
-			desc := ""
-			if tn := obj.Get("nodeName"); tn != nil && !goja.IsUndefined(tn) {
-				desc = tn.String()
-			}
-			return RemoteObject{
-				Type:        "object",
-				Subtype:     "node",
-				ClassName:   "Node",
-				Description: desc,
-				ObjectID:    id,
-			}
+	obj, ok := v.(*goja.Object)
+	if !ok {
+		// Objects are not exported: that would copy them with everything
+		// they refer to, and run their getters.
+		if ro, primitive := serializePrimitive(v.Export()); primitive {
+			return ro
 		}
+		return RemoteObject{Type: "symbol", Description: v.String(), ObjectID: s.Store(v)}
+	}
 
-		// Check if it's an array.
-		if arr, isArr := exported.([]interface{}); isArr {
-			return RemoteObject{
-				Type:        "object",
-				Subtype:     "array",
-				ClassName:   "Array",
-				Description: fmt.Sprintf("Array(%d)", len(arr)),
-				ObjectID:    id,
+	ro := RemoteObject{Type: "object", ClassName: obj.ClassName(), Description: obj.ClassName(), ObjectID: s.Store(v)}
+	switch {
+	case property(obj, "nodeType") != "":
+		ro.Subtype, ro.ClassName, ro.Description = "node", "Node", property(obj, "nodeName")
+	case ro.ClassName == "Array":
+		ro.Subtype, ro.Description = "array", "Array("+property(obj, "length")+")"
+	}
+	return ro
+}
+
+// property returns a property as text, or "" if there is none or its getter
+// throws, which must not keep the client from getting hold of the object.
+func property(obj *goja.Object, name string) (text string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, thrown := r.(*goja.Exception); !thrown {
+				panic(r) // such as an interrupt
 			}
+			text = ""
 		}
-
-		// Generic object — use className from goja if available.
-		className := obj.ClassName()
-		return RemoteObject{
-			Type:        "object",
-			ClassName:   className,
-			Description: className,
-			ObjectID:    id,
-		}
+	}()
+	if v := obj.Get(name); v != nil && !goja.IsUndefined(v) {
+		return v.String()
 	}
-
-	return RemoteObject{
-		Type:        "object",
-		ClassName:   "Object",
-		Description: "Object",
-		ObjectID:    id,
-	}
+	return ""
 }
 
 // SerializeByValue converts a goja.Value to a RemoteObject that carries a copy

@@ -27,10 +27,12 @@ type VM struct {
 	withBoxes       bool // see WithBoxes
 
 	ctx        context.Context // limit of the active guard, if any
-	binder     *docBinder      // set by BindDocument
-	pageURL    *url.URL        // URL of the bound document
-	pendingNav *Navigation     // navigation requested by the page
-	userAction bool            // an action of the caller is being handled
+	life       context.Context // done once the document of the VM is gone
+	end        context.CancelFunc
+	binder     *docBinder  // set by BindDocument
+	pageURL    *url.URL    // URL of the bound document
+	pendingNav *Navigation // navigation requested by the page
+	userAction bool        // an action of the caller is being handled
 }
 
 // Option configures a VM.
@@ -64,6 +66,7 @@ func New(opts ...Option) *VM {
 	vm := &VM{
 		writer: os.Stdout,
 	}
+	vm.life, vm.end = context.WithCancel(context.Background())
 	for _, opt := range opts {
 		opt(vm)
 	}

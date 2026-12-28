@@ -1,8 +1,6 @@
 package cdp
 
 import (
-	"encoding/json"
-
 	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/network"
 	"github.com/nyasuto/uzura/internal/page"
@@ -17,89 +15,42 @@ type SetupOptions struct {
 // Setup creates a fully wired Page and registers all CDP domains on the server.
 // It returns the Page so callers can use it for further operations.
 func Setup(s *Server, opts SetupOptions) *page.Page {
-	runtimeDomain := NewRuntimeDomain(nil)
-	networkDomain := NewNetworkDomain(nil)
-	fetchDomain := NewFetchDomain(nil)
-
 	fetcher := network.NewFetcher(nil)
-	p := page.New(&page.Options{
-		Fetcher:            fetcher,
-		VMOptions:          []js.Option{js.WithConsoleCallback(runtimeDomain.ConsoleCallback()), js.WithBoxes()},
-		NetworkObserver:    networkDomain.Observer(),
-		RequestInterceptor: fetchDomain.Interceptor(),
-		EnableScripts:      opts.EnableScripts,
-	})
-
-	runtimeDomain.SetPage(p)
-	networkDomain.SetPage(p)
-	fetchDomain.SetPage(p)
-
-	pageDomain := &PageDomain{pageState: runtimeDomain.pageState}
-	domDomain := newDOMDomain(runtimeDomain.pageState)
-	inputDomain := newInputDomain(runtimeDomain.pageState)
-
-	// Target domain: manages page targets with session multiplexing.
-	targetDomain := NewTargetDomain(s, func() (*page.Page, error) {
-		newPage := page.New(&page.Options{
-			Fetcher: fetcher, EnableScripts: opts.EnableScripts, VMOptions: []js.Option{js.WithBoxes()},
+	newPage := func() *page.Page {
+		return page.New(&page.Options{
+			Fetcher:       fetcher,
+			VMOptions:     []js.Option{js.WithBoxes()},
+			EnableScripts: opts.EnableScripts,
 		})
-		return newPage, nil
-	})
+	}
 
-	// Wire per-page domain setup for session multiplexing.
-	targetDomain.SetPageSetup(func(pg *page.Page, sc *handlerScope) {
-		rt := NewRuntimeDomain(pg)
-		nd := NewNetworkDomain(pg)
-		fd := NewFetchDomain(pg)
-		pd := &PageDomain{pageState: rt.pageState}
-		dd := newDOMDomain(rt.pageState)
-		id := newInputDomain(rt.pageState)
+	targets := NewTargetDomain(s, func() (*page.Page, error) { return newPage(), nil })
+	targets.SetPageSetup(func(p *page.Page, sc *handlerScope) { registerPage(p, sc) })
+	targets.Register(s)
+	registerStubs(s) // sessions use them too
 
-		pg.SetNetworkObserver(nd.Observer())
-		pg.SetRequestInterceptor(fd.Interceptor())
-
-		pd.Register(sc)
-		dd.Register(sc)
-		id.Register(sc)
-		rt.Register(sc)
-		nd.Register(sc)
-		fd.Register(sc)
-		registerScopeStubs(sc)
-	})
-
-	targetDomain.AddPage(p, "default-context")
-
-	// Register global handlers (used when no sessionId is specified).
-	pageDomain.Register(s)
-	domDomain.Register(s)
-	inputDomain.Register(s)
-	runtimeDomain.Register(s)
-	networkDomain.Register(s)
-	fetchDomain.Register(s)
-	targetDomain.Register(s)
-	registerStubs(s)
-
+	// Clients that name no session work with the first page.
+	p := newPage()
+	targets.AddPage(p, "default-context")
+	registerPage(p, s)
 	return p
 }
 
-// registerScopeStubs adds common stubs to a per-session scope.
-func registerScopeStubs(sc *handlerScope) {
-	empty := func(_ json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(struct{}{})
+// registerPage lets the handlers of r work with p. The events of p go to the
+// client that registered last.
+func registerPage(p *page.Page, r HandlerRegistry) {
+	state := newPageState(p)
+	runtimeDomain := &RuntimeDomain{pageState: state}
+	networkDomain := NewNetworkDomain(p)
+	fetchDomain := NewFetchDomain(p)
+	p.SetConsoleObserver(runtimeDomain.ConsoleCallback())
+	p.SetNetworkObserver(networkDomain.Observer())
+	p.SetRequestInterceptor(fetchDomain.Interceptor())
+
+	for _, domain := range []interface{ Register(HandlerRegistry) }{
+		&PageDomain{pageState: state}, newDOMDomain(state), newInputDomain(state),
+		runtimeDomain, networkDomain, fetchDomain,
+	} {
+		domain.Register(r)
 	}
-	sc.Handle("Page.setLifecycleEventsEnabled", empty)
-	sc.Handle("Page.setInterceptFileChooserDialog", empty)
-	sc.Handle("Page.getNavigationHistory", handleGetNavigationHistory)
-	sc.HandleSession("Runtime.runIfWaitingForDebugger", handleRunIfWaitingForDebugger)
-	sc.Handle("Emulation.setDeviceMetricsOverride", empty)
-	sc.Handle("Emulation.setTouchEmulationEnabled", empty)
-	sc.Handle("Emulation.setFocusEmulationEnabled", empty)
-	sc.Handle("Emulation.setEmulatedMedia", empty)
-	sc.Handle("Log.enable", empty)
-	sc.Handle("Performance.enable", empty)
-	sc.Handle("Security.enable", empty)
-	sc.Handle("Inspector.enable", empty)
-	sc.Handle("ServiceWorker.enable", empty)
-	sc.Handle("CSS.enable", empty)
-	sc.Handle("Overlay.enable", empty)
 }

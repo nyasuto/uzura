@@ -1,10 +1,12 @@
 package cdp
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
 
+	"github.com/nyasuto/uzura/internal/js"
 	"github.com/nyasuto/uzura/internal/page"
 )
 
@@ -24,6 +26,14 @@ type pageState struct {
 
 func newPageState(p *page.Page) *pageState {
 	return &pageState{page: p, objects: NewObjectStore()}
+}
+
+// withVM gives fn the VM of the page. Use it for everything that touches
+// script values: that can run code of the page, which may throw or never end.
+func (s *pageState) withVM(ctx context.Context, fn func(*js.VM) error) error {
+	return s.page.WithVM(func(vm *js.VM) error {
+		return vm.Guard(ctx, func() error { return fn(vm) })
+	})
 }
 
 // world returns the execution context ID of an isolated world. The worlds are

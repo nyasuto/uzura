@@ -124,9 +124,18 @@ func (b *docBinder) wrapElement(el *dom.Element) goja.Value {
 	b.addClassListProperty(obj, el)
 	b.addDatasetProperty(obj, el)
 	b.addEventTargetMethods(obj, el)
+	b.addNodeJSON(obj)
 	_ = obj.Set("_goNode", el)
 
 	return b.vm.runtime.ToValue(obj)
+}
+
+// addNodeJSON makes JSON.stringify write a node as {}, as in a browser, where
+// nodes have no properties of their own. Here they do, and these form cycles.
+func (b *docBinder) addNodeJSON(obj *goja.Object) {
+	rt := b.vm.runtime
+	_ = obj.DefineDataProperty("toJSON", rt.ToValue(func(goja.FunctionCall) goja.Value { return rt.NewObject() }),
+		goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 }
 
 func (b *docBinder) wrapElementList(elems []*dom.Element) goja.Value {
@@ -306,6 +315,7 @@ func (b *docBinder) wrapTextNode(tn *dom.Text) goja.Value {
 			return goja.Undefined()
 		}),
 		goja.FLAG_FALSE, goja.FLAG_TRUE)
+	b.addNodeJSON(obj)
 	_ = obj.Set("_goNode", tn)
 	return b.vm.runtime.ToValue(obj)
 }
@@ -313,6 +323,7 @@ func (b *docBinder) wrapTextNode(tn *dom.Text) goja.Value {
 func (b *docBinder) wrapFragment(frag *dom.DocumentFragment) goja.Value {
 	obj := b.vm.runtime.NewObject()
 	b.addNodeMethods(obj, frag)
+	b.addNodeJSON(obj)
 	_ = obj.Set("_goNode", frag)
 	return b.vm.runtime.ToValue(obj)
 }

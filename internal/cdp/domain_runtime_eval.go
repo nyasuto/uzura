@@ -82,6 +82,9 @@ func (d *RuntimeDomain) run(ctx context.Context, await, byValue bool, script fun
 	for step := start; ; step = poll {
 		// Other requests use the page while this one waits for the promise.
 		navigated, err := d.page.Run(ctx, 0, step)
+		if errors.Is(err, js.ErrDocumentGone) {
+			err = errContextDestroyed
+		}
 		if navigated {
 			out.events = d.navigationEvents()
 			if !done {
@@ -130,8 +133,9 @@ func (d *RuntimeDomain) callFunctionOn(sess *Session, params json.RawMessage) (j
 		FunctionDeclaration string `json:"functionDeclaration"`
 		ObjectID            string `json:"objectId"`
 		Arguments           []struct {
-			Value    *json.RawMessage `json:"value"`
-			ObjectID string           `json:"objectId"`
+			Value          json.RawMessage `json:"value"` // nil if missing, unlike null
+			Unserializable string          `json:"unserializableValue"`
+			ObjectID       string          `json:"objectId"`
 		} `json:"arguments"`
 		ReturnByValue bool `json:"returnByValue"`
 		AwaitPromise  bool `json:"awaitPromise"`
@@ -157,9 +161,14 @@ func (d *RuntimeDomain) callFunctionOn(sess *Session, params json.RawMessage) (j
 				if args[i], err = d.objects.Value(vm, arg.ObjectID); err != nil {
 					return nil, fmt.Errorf("argument: %w", err)
 				}
+			case arg.Unserializable != "":
+				var err error
+				if args[i], err = vm.EvalRaw(arg.Unserializable); err != nil {
+					return nil, err
+				}
 			case arg.Value != nil:
 				var err error
-				if args[i], err = vm.EvalRaw("(" + string(*arg.Value) + ")"); err != nil {
+				if args[i], err = vm.EvalRaw("(" + string(arg.Value) + ")"); err != nil {
 					return nil, err
 				}
 			}

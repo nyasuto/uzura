@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"time"
 
 	"github.com/nyasuto/uzura/internal/js"
@@ -11,7 +12,7 @@ import (
 // RuntimeDomain handles CDP Runtime domain methods.
 type RuntimeDomain struct {
 	*pageState
-	session *Session // set on enable for async events
+	session atomic.Pointer[Session] // set on enable for async events
 }
 
 // NewRuntimeDomain creates a RuntimeDomain wrapping the given page.
@@ -35,7 +36,7 @@ func (d *RuntimeDomain) Register(r HandlerRegistry) {
 }
 
 func (d *RuntimeDomain) enable(sess *Session, _ json.RawMessage) (json.RawMessage, []Event, error) {
-	d.session = sess
+	d.session.Store(sess)
 	r, err := json.Marshal(struct{}{})
 	return r, nil, err
 }
@@ -43,17 +44,18 @@ func (d *RuntimeDomain) enable(sess *Session, _ json.RawMessage) (json.RawMessag
 // ConsoleCallback returns a js.ConsoleCallback that emits Runtime.consoleAPICalled events.
 func (d *RuntimeDomain) ConsoleCallback() js.ConsoleCallback {
 	return func(method string, args []interface{}) {
-		if d.session == nil {
+		sess := d.session.Load()
+		if sess == nil {
 			return
 		}
 		remoteArgs := d.objects.SerializeForConsole(args)
 		evt := map[string]interface{}{
 			"type":               method,
 			"args":               remoteArgs,
-			"executionContextId": 1,
+			"executionContextId": mainContextID,
 			"timestamp":          float64(time.Now().UnixMilli()) / 1000.0,
 		}
-		_ = d.session.SendEvent("Runtime.consoleAPICalled", evt)
+		_ = sess.SendEvent("Runtime.consoleAPICalled", evt)
 	}
 }
 

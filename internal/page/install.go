@@ -92,8 +92,9 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 		p.mu.Unlock()
 		return nil, ErrPageClosed
 	}
+	previous := p.vm // bound to the previous document
 	p.doc = doc
-	p.vm = vm // the previous VM is bound to the previous document
+	p.vm = vm
 	p.url = d.url
 	p.loaderID = d.loaderID
 	p.private = d.private
@@ -101,6 +102,9 @@ func (p *Page) install(ctx context.Context, d *document) (*js.Navigation, error)
 	p.respStatusCode = d.status
 	p.loadedAt = time.Now()
 	p.mu.Unlock()
+	if previous != nil {
+		previous.End()
+	}
 
 	// Fire background resource hint requests to mimic browser behavior.
 	if !d.mocked {

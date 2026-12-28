@@ -58,6 +58,32 @@ try {
   assert.strictEqual(text, 'World');
   console.log('  PASS: textContent matches');
 
+  // Test 6: Values that JSON cannot express, and elements.
+  console.log('Test 6: values in both directions...');
+  assert.strictEqual(await page.evaluate(() => null), null);
+  assert.strictEqual(await page.evaluate((x) => String(x), null), 'null');
+  assert.ok(Number.isNaN(await page.evaluate((x) => x, NaN)));
+  assert.deepStrictEqual(await page.evaluate(() => Array.from(document.querySelectorAll('p'))), [{}]);
+  console.log('  PASS: values match');
+
+  // Test 7: Events and interception, on the first page and on a new one.
+  console.log('Test 7: events...');
+  for (const p of [page, await browser.newPage()]) {
+    const seen = [];
+    p.on('console', (message) => seen.push(message.text()));
+    p.on('request', (request) => {
+      seen.push(request.method());
+      request.continue();
+    });
+    await p.setRequestInterception(true);
+    const response = await p.goto(htmlURL, { waitUntil: 'load', timeout: 10000 });
+    assert.strictEqual(response?.status(), 200);
+    await p.evaluate(() => console.log('hello'));
+    await p.evaluate(() => 0); // by now the message has arrived
+    assert.deepStrictEqual(seen, ['GET', 'hello']);
+  }
+  console.log('  PASS: events arrive');
+
   console.log('PASS: all puppeteer tests passed');
 } finally {
   await browser.disconnect();

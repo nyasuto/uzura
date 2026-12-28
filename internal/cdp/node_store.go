@@ -8,8 +8,11 @@ import (
 
 // NodeStore manages the bidirectional mapping between CDP nodeIds and DOM nodes.
 // CDP uses integer nodeIds to reference DOM nodes over the protocol.
+// An ID is used only once, so that one from an earlier document cannot name a
+// node of the current one.
 type NodeStore struct {
 	mu       sync.Mutex
+	doc      *dom.Document
 	nextID   int
 	nodeToID map[dom.Node]int
 	idToNode map[int]dom.Node
@@ -53,11 +56,15 @@ func (s *NodeStore) IDOf(n dom.Node) int {
 	return s.nodeToID[n]
 }
 
-// Reset clears all bindings and resets the ID counter.
-func (s *NodeStore) Reset() {
+// UseDocument must be called with the current document before IDs are looked
+// up or assigned. The nodes of the previous document are dropped.
+func (s *NodeStore) UseDocument(doc *dom.Document) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nextID = 1
+	if s.doc == doc {
+		return
+	}
+	s.doc = doc
 	s.nodeToID = make(map[dom.Node]int)
 	s.idToNode = make(map[int]dom.Node)
 }
