@@ -147,7 +147,7 @@ func (b *docBinder) inputProblems(el *dom.Element) []problem {
 	}
 	if pattern := el.GetAttribute("pattern"); pattern != "" {
 		for _, v := range emails(el, value) {
-			if !matchesPattern(pattern, v) {
+			if !b.patterns.matches(pattern, v) {
 				message := "Please match the requested format."
 				if title := strings.TrimSpace(el.GetAttribute("title")); title != "" {
 					message += " " + title
@@ -184,7 +184,8 @@ func (b *docBinder) rangeProblems(el *dom.Element, format valueFormat, text stri
 	switch {
 	case format.periodic && low != nil && high != nil && low.Cmp(high) > 0:
 		if tooLow && tooHigh {
-			return []problem{{"rangeUnderflow", fmt.Sprintf("Value must be %s or %s, or %s or %s.", minText, format.after, maxText, format.before)}}
+			message := fmt.Sprintf("Value must be %s or %s, or %s or %s.", minText, format.after, maxText, format.before)
+			return []problem{{"rangeUnderflow", message}, {"rangeOverflow", message}}
 		}
 	case tooLow:
 		return []problem{{"rangeUnderflow", "Value must be " + minText + " or " + format.after + "."}}

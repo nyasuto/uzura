@@ -4,9 +4,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
-	"github.com/dlclark/regexp2/v2"
 	"github.com/nyasuto/uzura/internal/dom"
 	"golang.org/x/net/idna"
 )
@@ -39,28 +37,15 @@ var (
 	serverPart = regexp.MustCompile(`^(?i:https?|wss?|ftp):[/\\]*([^/\\?#]*)`)
 )
 
-// isURL reports whether s is an absolute URL to a browser, which accepts
-// almost anything behind the server name, unlike net/url.
+// isURL reports whether s is an absolute URL to a browser. It accepts almost
+// anything before and behind the server name, unlike net/url. The name itself
+// is left to net/url, which differs in rare cases, such as https://%65x.com.
 func isURL(s string) bool {
 	s = strings.TrimSpace(s)
 	if m := serverPart.FindStringSubmatch(s); m != nil {
-		u, err := url.Parse("https://" + m[1])
+		server := m[1][strings.LastIndex(m[1], "@")+1:]
+		u, err := url.Parse("https://" + server)
 		return err == nil && u.Hostname() != ""
 	}
 	return urlScheme.MatchString(s)
-}
-
-// matchesPattern checks a value against a pattern attribute. Like a browser it
-// ignores patterns that are not valid. This has to be the engine that runs the
-// regular expressions of scripts: the one of Go also accepts most patterns,
-// but \s and others mean something else there. The page controls the pattern,
-// which can backtrack for ever, so there is a time limit.
-func matchesPattern(pattern, value string) bool {
-	re, err := regexp2.Compile("^(?:"+pattern+")$", regexp2.ECMAScript|regexp2.Unicode)
-	if err != nil {
-		return true
-	}
-	re.MatchTimeout = 500 * time.Millisecond
-	ok, err := re.MatchString(value)
-	return ok || err != nil
 }

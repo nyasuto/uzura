@@ -27,6 +27,10 @@ func controlValue(el *dom.Element) string {
 		if t := inputType(el); (t == "checkbox" || t == "radio") && !el.HasAttribute("value") {
 			return "on"
 		}
+		if value := el.GetAttribute("value"); inputType(el) == "datetime-local" && parseDateTime(value) != nil {
+			// Both separators are valid, but only this one is sent.
+			return strings.Replace(value, " ", "T", 1)
+		}
 	}
 	return el.GetAttribute("value")
 }

@@ -93,6 +93,7 @@ func TestValueRestrictions(t *testing.T) {
 		{`type="url"`, "https://example.com/日本語 a?q=[1]#%", ""},
 		{`type="url"`, "https://例え.jp", ""},
 		{`type="url"`, "HTTPS://user:pw@example.com:8080", ""},
+		{`type="url"`, "https://user:100%@example.com/", ""},
 		{`type="url"`, "http:example.com", ""},
 		{`type="url"`, "mailto:taro@example.com", ""},
 		{`type="url"`, "https://", "Please enter a URL."},
@@ -110,7 +111,8 @@ func TestValueRestrictions(t *testing.T) {
 		{`pattern="."`, "😀", ""},
 		{`pattern="\d+"`, "１２", "requested format"},
 		{`pattern="a|b"`, "ab", "requested format"},
-		{`pattern="(a+)+b"`, strings.Repeat("a", 60), ""}, // takes too long to tell
+		{`pattern="[\w.+-]+@example"`, "a", ""}, // browsers ignore this one
+		{`pattern="[\w.+\-]+@example"`, "a", "requested format"},
 
 		{`type="time"`, "13:30", ""},
 		{`type="time" step="1"`, "13:30:15", ""},
@@ -130,21 +132,28 @@ func TestValueRestrictions(t *testing.T) {
 		{`type="date" min="2026-01-05" step="7"`, "2026-01-12", ""},
 		{`type="date" min="2026-01-05" step="7"`, "2026-01-06", "2026-01-05" + alone + "7 days"},
 		{`type="date" min="2026-02-01" max="2026-01-01"`, "2026-01-15", "2026-02-01 or later"},
+		{`type="date" step="7"`, "1970-01-08", ""},
 		{`type="date"`, "2026-02-29", "such as 2026-01-31"},
 		{`type="date" min="soon"`, "2026-01-31", ""},
 		{`type="month" step="3" min="2025-11"`, "2026-02", ""},
 		{`type="month" step="3" min="2025-11"`, "2026-01", "3 months"},
+		{`type="month" step="3"`, "1970-04", ""},
 		{`type="month"`, "2026-13", "such as 2026-01"},
 		{`type="week"`, "2026-W53", ""},
 		{`type="week"`, "2025-W53", "such as 2026-W05"}, // 2025 has 52 weeks
+		{`type="week" step="2"`, "1970-W03", ""},
 		{`type="week" min="2026-W52" step="2"`, "2027-W01", ""},
 		{`type="week" min="2026-W52" step="2"`, "2027-W02", "2 weeks"},
 		{`type="datetime-local"`, "2026-01-31T13:30", ""},
 		{`type="datetime-local"`, "2026-01-31 13:30", ""},
 		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-01-31T13:30:00", ""},
+		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-01-30T15:00", ""},
+		{`type="datetime-local" max="2026-01-31T13:30"`, "2026-02-01T01:00", "or earlier"},
+		{`type="datetime-local"`, "2026-01-31T13:30:15", "60 seconds"},
 		{`type="datetime-local" step="3600"`, "2026-01-31T13:30", "1970-01-01T00:00" + alone + "3600 seconds"},
 		{`type="datetime-local"`, "2026-01-31", "such as 2026-01-31T13:30"},
 
+		{`type="number" min="10" max="10"`, "10", ""},
 		{`type="number" value="3" step="5"`, "8", ""},
 		{`type="number" step="0"`, "2", ""},
 		{`type="number" min="10" max="1"`, "5", "Value must be 10 or more."},
@@ -153,7 +162,6 @@ func TestValueRestrictions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.attrs+" "+tt.value, func(t *testing.T) {
 			vm, doc, _ := newTestPage(t, `<input id="f" `+tt.attrs+`>`)
-			start := time.Now()
 			if err := vm.Fill(context.Background(), mustFind(t, doc, "#f"), tt.value); err != nil {
 				t.Fatal(err)
 			}
@@ -161,10 +169,51 @@ func TestValueRestrictions(t *testing.T) {
 			if err != nil || (got == "") != (tt.want == "") || !strings.Contains(got.(string), tt.want) {
 				t.Errorf("message = %q (%v), want %q", got, err, tt.want)
 			}
-			if d := time.Since(start); d > 5*time.Second {
-				t.Errorf("took %s", d)
-			}
 		})
+	}
+}
+
+// A page must not be able to keep us busy with its patterns.
+func TestPatternsAreLimited(t *testing.T) {
+	slow := `<input type="email" multiple pattern="(a+)+b" value="` + strings.Repeat(strings.Repeat("a", 60)+"@b,", 10) + `x@y">`
+	nested := `<input value="x" pattern="` + strings.Repeat("(a?", 6000) + strings.Repeat(")*", 6000) + `">`
+	vm, doc, _ := newTestPage(t, `<form action="/done">`+nested+strings.Repeat(slow, 10)+`<button id="x">go</button></form>`)
+	start := time.Now()
+	if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil || vm.TakeNavigation() == nil {
+		t.Errorf("not submitted: %v", err)
+	}
+	if d := time.Since(start); d > 2*patternBudget {
+		t.Errorf("took %s", d)
+	}
+}
+
+// The verdicts are those of new RegExp(pattern, "v").
+func TestPatternSyntax(t *testing.T) {
+	for _, valid := range []string{
+		``, `\d{3}-\d{4}`, `[a-z.\-]+`, `[\-a]`, `[\w.\-]+@x`, `(?=.*\d)(?<!a)(?<year>\d+)\k<year>`, `a{2,}|b{1}?`, `[^^]`,
+		`[\p{L}ー\u3041-\u{3096}]`, `(a)\1/`, `[]`, `[^\]\[]`, `[\..]`, `a-b\/\.`, `[\b\@]`,
+	} {
+		if !isPatternSyntax(valid) {
+			t.Errorf("%s is valid", valid)
+		}
+	}
+	for _, invalid := range []string{
+		`\d{3}\-\d{4}`, `[a-z.-]`, `[-a]`, `[^-a]`, `[\w-z]`, `[0-9()]`, `[a|b]`, `[a/b]`, `[{]`, `[a&&b]`, `[..]`, `[\...]`, `\_`, `\@`,
+		`(?i)a`, `\A`, `\h`, `a)(b`, `(a`, `a]`, `}`, `a{`, `a{,5}`, `[`, `\`, `\u{}`, `\p{`,
+	} {
+		if isPatternSyntax(invalid) {
+			t.Errorf("%s is not valid", invalid)
+		}
+	}
+}
+
+func TestDateTimeIsSentWithT(t *testing.T) {
+	vm, doc, _ := newTestPage(t, `<form action="/done"><input type="datetime-local" name="d" value="2026-01-31 13:30"><button id="x">go</button></form>`)
+	if err := vm.Click(context.Background(), mustFind(t, doc, "#x")); err != nil {
+		t.Fatal(err)
+	}
+	if nav := vm.TakeNavigation(); nav == nil || !strings.HasSuffix(nav.URL, "/done?d=2026-01-31T13%3A30") {
+		t.Errorf("navigation = %+v", nav)
 	}
 }
 
@@ -207,6 +256,8 @@ func TestValidationAPI(t *testing.T) {
 	tests := []struct {
 		name, script, want string
 	}{
+		{"outside of a range over midnight", `a.setAttribute("type", "time"); a.setAttribute("min", "22:00"); a.setAttribute("max", "06:00"); a.value = "12:00";
+			a.validity.rangeUnderflow + "," + a.validity.rangeOverflow`, "true,true"},
 		{"validity", `a.validity.valueMissing + "," + a.validity.valid + "," + a.validity.tooLong`, "true,false,false"},
 		{"message", `a.validationMessage`, "Please fill out this field."},
 		{"set value", `a.value = "x"; a.validity.valid + a.validationMessage`, "true"},
