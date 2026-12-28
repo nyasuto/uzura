@@ -26,10 +26,11 @@ const (
 //
 // It looks up the parts of the selector one by one. Matching several of them
 // together can take forever if one is missing, because the selector engine then
-// tries all combinations of ancestors.
+// tries all combinations of ancestors. The same goes for a part that has such a
+// selector in parentheses, as in :not(main div).
 func queryHint(doc *dom.Document, selector string) string {
 	parts := css.Compounds(selector)
-	if len(parts) < 2 || len(parts) > maxHintParts {
+	if len(parts) < 2 || len(parts) > maxHintParts || slices.ContainsFunc(parts, isNested) {
 		return commonElements(doc)
 	}
 	var counts []string
@@ -59,6 +60,12 @@ func queryHint(doc *dom.Document, selector string) string {
 		hint += "; " + commonElements(doc)
 	}
 	return hint
+}
+
+// isNested reports whether a compound selector has a combinator in parentheses.
+func isNested(part string) bool {
+	_, inner, found := strings.Cut(part, "(")
+	return found && strings.ContainsAny(inner, " \t\n\r\f>+~")
 }
 
 // closest returns the element with the most ancestors in matched: the one that

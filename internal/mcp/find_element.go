@@ -9,18 +9,29 @@ import (
 	"github.com/nyasuto/uzura/internal/dom"
 )
 
+var errNoDocument = errors.New("error: no document loaded")
+
 // FindElement returns the element of h that selector names: a CSS selector, or
 // "node:N" for a NodeID of the last semantic tree of the page. The error tells
 // the model what to do about it.
 func (ps *PageSession) FindElement(h *heldPage, selector string) (*dom.Element, error) {
-	elements, err := ps.FindElements(h, selector)
-	if err != nil {
-		return nil, err
+	doc := h.Document()
+	if doc == nil {
+		return nil, errNoDocument
 	}
-	if len(elements) == 0 {
+	if id, ok := parseNodeSelector(selector); ok {
+		return ps.elementByID(h, id)
+	}
+	// Not the first one of FindElements: to look for all of them can take
+	// forever on a deep page, even if the first one is found at once.
+	el, err := doc.QuerySelector(selector)
+	if err != nil {
+		return nil, fmt.Errorf("selector error: %w", err)
+	}
+	if el == nil {
 		return nil, fmt.Errorf("no element matches selector: %s", selector)
 	}
-	return elements[0], nil
+	return el, nil
 }
 
 // FindElements returns all elements of h that selector names, in the same ways
@@ -28,15 +39,12 @@ func (ps *PageSession) FindElement(h *heldPage, selector string) (*dom.Element, 
 func (ps *PageSession) FindElements(h *heldPage, selector string) ([]*dom.Element, error) {
 	doc := h.Document()
 	if doc == nil {
-		return nil, errors.New("error: no document loaded")
+		return nil, errNoDocument
 	}
 	if id, ok := parseNodeSelector(selector); ok {
-		el := ps.GetNodeByID(h, id)
-		if el == nil {
-			return nil, fmt.Errorf("no element for node ID: %d (run semantic_tree first, on the same page)", id)
-		}
-		if !isInDocument(el, doc) {
-			return nil, fmt.Errorf("the element with node ID %d is no longer on the page (run semantic_tree again)", id)
+		el, err := ps.elementByID(h, id)
+		if err != nil {
+			return nil, err
 		}
 		return []*dom.Element{el}, nil
 	}
@@ -45,6 +53,19 @@ func (ps *PageSession) FindElements(h *heldPage, selector string) ([]*dom.Elemen
 		return nil, fmt.Errorf("selector error: %w", err)
 	}
 	return elements, nil
+}
+
+// elementByID returns the element that a NodeID of the last semantic tree
+// stands for, if it is still on the page.
+func (ps *PageSession) elementByID(h *heldPage, id int) (*dom.Element, error) {
+	el := ps.GetNodeByID(h, id)
+	if el == nil {
+		return nil, fmt.Errorf("no element for node ID: %d (run semantic_tree first, on the same page)", id)
+	}
+	if !isInDocument(el, h.Document()) {
+		return nil, fmt.Errorf("the element with node ID %d is no longer on the page (run semantic_tree again)", id)
+	}
+	return el, nil
 }
 
 // isInDocument reports whether el is still a part of doc. A script may have

@@ -1,6 +1,9 @@
 package mcp
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -74,15 +77,34 @@ func TestQueryHint_IsShort(t *testing.T) {
 	}
 }
 
-// The parts must not be matched together: with this page, a few of them take
-// longer than anyone waits.
-func TestQueryHint_DeepPage(t *testing.T) {
-	doc := parsePage(t, strings.Repeat("<div>", 400))
-	done := make(chan string, 1)
-	go func() { done <- queryHint(doc, "main div div div div time") }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no hint after 10 seconds")
+// To match several parts of a selector on this page takes longer than anyone
+// waits, and the server answers one call at a time.
+func TestSelectors_DeepPage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "<main><div><div><div><div><button>ok</button></div></div></div></div></main>"+strings.Repeat("<div>", 400)+"<button>")
+	}))
+	defer ts.Close()
+	session := NewPageSession()
+	defer session.Close()
+	h, err := session.Open(t.Context(), PageRef{URL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := h.Document()
+	tests := map[string]func(){
+		"hint":                        func() { queryHint(doc, "main div div div div time") },
+		"hint, selector in a part":    func() { queryHint(doc, "div:not(main div div div div div) time") },
+		"first element of the target": func() { _, _ = session.FindElement(h, "main div div div div button") },
+	}
+	for name, run := range tests {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() { run(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no answer after 10 seconds")
+			}
+		})
 	}
 }
