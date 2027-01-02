@@ -7,7 +7,7 @@ require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/andybalholm/cascadia v1.3.5
 	github.com/coder/websocket v1.8.17
-	github.com/dlclark/regexp2/v2 v2.11.0
+	github.com/dlclark/regexp2/v2 v2.19.0
 	github.com/dop251/goja v0.0.0-20261227223636-5aa26726fbbb
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
